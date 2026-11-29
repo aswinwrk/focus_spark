@@ -14,6 +14,7 @@ class StorageService {
   static const String keyCurrentLevel = 'brain_reboot_current_level';
   static const String keyCurrentStreak = 'brain_reboot_current_streak';
   static const String keyCurrentSequence = 'brain_reboot_current_sequence';
+  static const String keyLastUserId = 'brain_reboot_last_play_games_user_id';
 
   // Legacy Fallback Keys
   static const String legacyHighScore = 'focus_spark_high_score';
@@ -23,7 +24,12 @@ class StorageService {
   final SharedPreferences _prefs;
   String? _currentUserId;
 
-  StorageService(this._prefs);
+  StorageService(this._prefs) {
+    final cachedId = _prefs.getString(keyLastUserId)?.trim();
+    if (cachedId != null && cachedId.isNotEmpty) {
+      _currentUserId = cachedId;
+    }
+  }
 
   static Future<StorageService> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -32,7 +38,13 @@ class StorageService {
 
   /// Sets the active Google Play Games player ID so scores & progress are cleanly separated per account.
   void setUserId(String? userId) {
-    _currentUserId = (userId != null && userId.trim().isNotEmpty) ? userId.trim() : null;
+    final normalized = (userId != null && userId.trim().isNotEmpty) ? userId.trim() : null;
+    _currentUserId = normalized;
+    if (normalized != null) {
+      _prefs.setString(keyLastUserId, normalized);
+    } else {
+      _prefs.remove(keyLastUserId);
+    }
   }
 
   String? get currentUserId => _currentUserId;

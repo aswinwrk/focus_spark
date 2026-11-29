@@ -15,7 +15,7 @@ AudioService getAudioService() => WebAudioService();
 
 class WebAudioService implements AudioService {
   @override
-  void playTone(double frequency, double durationSeconds) {
+  void playTone(double frequency, double durationSeconds, {double volume = 0.28}) {
     try {
       _playSparkTone(frequency, durationSeconds);
     } catch (e) {

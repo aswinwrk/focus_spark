@@ -170,9 +170,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   bool _showReverseAnnouncementOverlay = false;
 
   // Google Play Games multi-account sync coordination
-  bool _isAccountSyncInProgress = true;
   Future<void>? _activeSyncFuture;
-  Timer? _syncUiTimeoutTimer;
 
   @override
   void initState() {
@@ -245,7 +243,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _syncUiTimeoutTimer?.cancel();
     _praiseController.dispose();
     _tutorialHandController.dispose();
     _timerNotifier.dispose();
@@ -321,14 +318,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     } catch (e) {
       debugPrint('Load settings error: $e');
     }
-    try {
-      await _syncPlayGamesUserAndSettings();
-    } finally {
-      _syncUiTimeoutTimer?.cancel();
-      if (mounted && _isAccountSyncInProgress) {
-        setState(() => _isAccountSyncInProgress = false);
-      }
-    }
+    await _syncPlayGamesUserAndSettings();
   }
 
   Future<void> _loadSettings() async {
@@ -377,7 +367,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               _hintedTile = null;
               _tileEntryScales = List.filled(9, 1.0);
             });
-            AudioService.instance.setAmbientVolume(0.50);
+            AudioService.instance.setAmbientVolume(0.35);
           }
 
           _storageService!.setUserId(playerId);
@@ -733,9 +723,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     for (int i = 0; i < 9; i++) {
       if (!mounted) return;
       setState(() => _rippleTileIndex = i);
-      if (!_isSfxMuted) {
-        AudioService.instance.playTone(_frequencies[i], 0.08);
-      }
       await Future.delayed(const Duration(milliseconds: 40));
     }
     if (mounted) {
@@ -1028,7 +1015,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       });
 
       // Reduce music volume during gameplay for maximum focus and concentration
-      AudioService.instance.setAmbientVolume(0.22);
+      AudioService.instance.setAmbientVolume(0.09);
 
       // Persist valid initial Level 1 + 1-tile sequence immediately
       _saveGameProgress();
@@ -1101,7 +1088,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     });
 
     // Reduce music volume during gameplay for maximum focus and concentration
-    AudioService.instance.setAmbientVolume(0.22);
+    AudioService.instance.setAmbientVolume(0.09);
 
     if (needsRepairedSave) {
       await _saveGameProgress();
@@ -1277,14 +1264,14 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _showReverseAnnouncementOverlay = false;
         _tileEntryScales = List.filled(9, 1.0);
       });
-      AudioService.instance.setAmbientVolume(0.35);
+      AudioService.instance.setAmbientVolume(0.18);
       HapticFeedback.selectionClick();
     } else if (_gameState == GameState.paused) {
       setState(() {
         _gameState = GameState.playback;
         _syncSequenceLengthToLevel();
       });
-      AudioService.instance.setAmbientVolume(0.22);
+      AudioService.instance.setAmbientVolume(0.09);
       HapticFeedback.selectionClick();
       if (!_isTutorialWaitingForTap) {
         _runPlayback();
@@ -1467,7 +1454,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _tileEntryScales = List.filled(9, 1.0);
       _inputTimerPercentage = 1.0;
     });
-    AudioService.instance.setAmbientVolume(0.50);
+    AudioService.instance.setAmbientVolume(0.35);
     HapticFeedback.selectionClick();
 
     if (_sequence.isNotEmpty) {
@@ -1507,7 +1494,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _showSessionSummary = true;
       }
     });
-    AudioService.instance.setAmbientVolume(0.50);
+    AudioService.instance.setAmbientVolume(0.35);
     HapticFeedback.mediumImpact();
 
     if (wasMeaningful) {
@@ -1593,10 +1580,19 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _triggerPraiseText(praiseMsg, theme.accentColor);
 
         if (!_isSfxMuted) {
-          final frequency = _frequencies[clickedIndex];
-          AudioService.instance.playTone(frequency, 0.25);
-          Future.delayed(const Duration(milliseconds: 120),
-              () => AudioService.instance.playTone(587.33, 0.22));
+          // Crisp, uplifting 3-note victory chime slightly louder than tile taps (0.40–0.44 vs 0.28)
+          Future.delayed(const Duration(milliseconds: 60), () {
+            if (!mounted || _isSfxMuted) return;
+            AudioService.instance.playTone(523.25, 0.16, volume: 0.40);
+            Future.delayed(const Duration(milliseconds: 90), () {
+              if (!mounted || _isSfxMuted) return;
+              AudioService.instance.playTone(659.25, 0.18, volume: 0.42);
+              Future.delayed(const Duration(milliseconds: 100), () {
+                if (!mounted || _isSfxMuted) return;
+                AudioService.instance.playTone(783.99, 0.30, volume: 0.44);
+              });
+            });
+          });
         }
 
         Future.delayed(const Duration(milliseconds: 850), () {
@@ -2919,25 +2915,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
             if (!_isMusicMuted) {
               AudioService.instance.startAmbientMusic();
             }
-            // Retry Play Games sync only if not yet signed in, and cap UI wait
-            if (_storageService?.currentUserId == null) {
-              if (_isAccountSyncInProgress) {
-                _syncUiTimeoutTimer?.cancel();
-                _syncUiTimeoutTimer = Timer(const Duration(milliseconds: 2500), () {
-                  if (mounted && _isAccountSyncInProgress) {
-                    setState(() => _isAccountSyncInProgress = false);
-                  }
-                });
-              }
-              _syncPlayGamesUserAndSettings().whenComplete(() {
-                _syncUiTimeoutTimer?.cancel();
-                if (mounted && _isAccountSyncInProgress) {
-                  setState(() => _isAccountSyncInProgress = false);
-                }
-              });
-            } else if (_isAccountSyncInProgress) {
-              setState(() => _isAccountSyncInProgress = false);
-            }
+            // Verify active Google Play Games account when entering Home Screen
+            _syncPlayGamesUserAndSettings();
           }
         },
       );
@@ -3333,41 +3312,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                       letterSpacing: 1.0),
                                 ),
                               ),
-                            ] else if (_isAccountSyncInProgress) ...[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 20, vertical: 12),
-                                decoration: BoxDecoration(
-                                  color: theme.tileDefault.withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: theme.accentColor.withValues(alpha: 0.35),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    SizedBox(
-                                      width: 14,
-                                      height: 14,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: theme.accentColor,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Text(
-                                      'SYNCING PROFILE...',
-                                      style: TextStyle(
-                                        color: theme.textPrimary.withValues(alpha: 0.8),
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 11.5,
-                                        letterSpacing: 1.1,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
                             ] else ...[
                               if (_hasSavedSession) ...[
                                 TextButton(
@@ -3496,7 +3440,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           _isTutorialWaitingForTap = true;
         }
       });
-      AudioService.instance.setAmbientVolume(0.22);
+      AudioService.instance.setAmbientVolume(0.09);
       _saveGameProgress();
       if (!_isTutorialWaitingForTap) {
         _runPlayback();
@@ -3525,7 +3469,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   void _showLevelCompletedModal(BuildContext context, GameTheme theme, int completedLevel) {
     HapticFeedback.mediumImpact();
     Future.delayed(const Duration(milliseconds: 80), () => HapticFeedback.mediumImpact());
-    AudioService.instance.setAmbientVolume(0.35);
+    AudioService.instance.setAmbientVolume(0.18);
 
     String? milestoneRank;
     if (completedLevel == 5) {
@@ -4011,7 +3955,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               _activePlaybackTile = null;
               _tileEntryScales = List.filled(9, 1.0);
             });
-            AudioService.instance.setAmbientVolume(0.35);
+            AudioService.instance.setAmbientVolume(0.18);
           }
           _showLeaderboardModal(context, theme);
         },

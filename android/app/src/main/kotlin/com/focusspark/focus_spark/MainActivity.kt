@@ -25,7 +25,7 @@ class MainActivity : FlutterActivity() {
     @Volatile
     private var ambientMediaPlayer: MediaPlayer? = null
     @Volatile
-    private var currentAmbientVolume = 0.50f
+    private var currentAmbientVolume = 0.35f
     private val ambientLock = Any()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -39,8 +39,9 @@ class MainActivity : FlutterActivity() {
                 "playTone" -> {
                     val frequency = (call.argument<Any>("frequency") as? Number)?.toDouble() ?: 440.0
                     val duration  = (call.argument<Any>("duration")  as? Number)?.toDouble() ?: 0.2
+                    val volume    = (call.argument<Any>("volume")    as? Number)?.toDouble() ?: 0.28
                     Thread {
-                        playTone(frequency, duration)
+                        playTone(frequency, duration, volume)
                     }.apply {
                         isDaemon = true
                         start()
@@ -162,23 +163,39 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun playTone(frequency: Double, durationSeconds: Double) {
-        val numSamples = (SAMPLE_RATE * durationSeconds).toInt().coerceAtLeast(1)
-        val fadeLen    = (SAMPLE_RATE * 0.005).toInt()   // 5 ms fade window
-        val buffer     = ShortArray(numSamples)
-        val amplitude  = Short.MAX_VALUE * 0.50           // 50% volume
+    private fun playTone(frequency: Double, durationSeconds: Double, volume: Double = 0.28) {
+        val safeDuration  = durationSeconds.coerceAtLeast(0.08)
+        val safeVolume    = volume.coerceIn(0.0, 0.85)
+        val numSamples    = (SAMPLE_RATE * safeDuration).toInt().coerceAtLeast(1)
+        val attackSamples = (SAMPLE_RATE * 0.012).toInt().coerceAtLeast(1) // 12 ms gentle attack
+        val tailSamples   = (SAMPLE_RATE * 0.030).toInt().coerceAtLeast(1) // 30 ms smooth release
+        val buffer        = ShortArray(numSamples)
+        val amplitude     = Short.MAX_VALUE * safeVolume                   // Balanced non-harsh volume
 
         for (i in 0 until numSamples) {
-            val fundamental = sin(2.0 * PI * frequency * i / SAMPLE_RATE)
-            val harmonic = 0.25 * sin(4.0 * PI * frequency * i / SAMPLE_RATE)
-            val octaveSpark = 0.10 * sin(8.0 * PI * frequency * i / SAMPLE_RATE)
-            val rawSample = amplitude * (fundamental + harmonic + octaveSpark)
+            val t = i.toDouble() / SAMPLE_RATE
+            val phase = 2.0 * PI * frequency * t
 
-            val fadeIn  = if (i < fadeLen) 0.5 * (1 - cos(PI * i / fadeLen)) else 1.0
-            val fadeOut = if (i >= numSamples - fadeLen)
-                0.5 * (1 - cos(PI * (numSamples - i) / fadeLen)) else 1.0
+            // Warm acoustic marimba / kalimba timbre:
+            // Silky sine fundamental + subtle 2nd harmonic warmth only in the initial transient
+            val fundamental = sin(phase)
+            val warmOvertone = 0.14 * exp(-12.0 * t) * sin(2.0 * phase)
+            val sig = fundamental + warmOvertone
 
-            buffer[i] = (rawSample * fadeIn * fadeOut).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            // Natural organic pluck decay instead of a flat electronic beep
+            val progress = i.toDouble() / numSamples.toDouble()
+            val organicDecay = exp(-3.2 * progress)
+
+            val fadeIn = if (i < attackSamples) {
+                0.5 * (1.0 - cos(PI * i / attackSamples))
+            } else 1.0
+
+            val fadeOut = if (i >= numSamples - tailSamples) {
+                0.5 * (1.0 - cos(PI * (numSamples - i) / tailSamples))
+            } else 1.0
+
+            val sample = (amplitude * sig * organicDecay * fadeIn * fadeOut).toInt()
+            buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
 
         val minBufSize = AudioTrack.getMinBufferSize(
@@ -209,7 +226,7 @@ class MainActivity : FlutterActivity() {
         try {
             audioTrack.write(buffer, 0, numSamples)
             audioTrack.play()
-            val playbackMs = (durationSeconds * 1000).toLong() + 20L
+            val playbackMs = (safeDuration * 1000).toLong() + 25L
             Thread.sleep(playbackMs)
         } finally {
             try {
