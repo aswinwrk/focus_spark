@@ -12,8 +12,8 @@ class NativeAudioService implements AudioService {
       MethodChannel('com.focusspark.focus_spark/audio');
 
   @override
-  void playTone(double frequency, double durationSeconds) {
-    _playAsync(frequency, durationSeconds);
+  void playTone(double frequency, double durationSeconds, {double volume = 0.28}) {
+    _playAsync(frequency, durationSeconds, volume: volume);
   }
 
   @override
@@ -24,6 +24,11 @@ class NativeAudioService implements AudioService {
   @override
   void stopAmbientMusic() {
     _invokeChannel('stopAmbientMusic');
+  }
+
+  @override
+  void setAmbientVolume(double volume) {
+    _invokeChannel('setAmbientVolume', {'volume': volume});
   }
 
   @override
@@ -41,10 +46,11 @@ class NativeAudioService implements AudioService {
     }
   }
 
-  Future<void> _playAsync(double frequency, double durationSeconds) async {
+  Future<void> _playAsync(double frequency, double durationSeconds, {double volume = 0.28}) async {
     _invokeChannel('playTone', {
       'frequency': frequency,
       'duration': durationSeconds,
+      'volume': volume,
     });
   }
 }

@@ -98,11 +98,17 @@ class AdService {
   }
 
   /// Show Rewarded Ad and execute reward callback upon completion
-  Future<bool> showRewardedAdOrLoad({required Function(RewardItem reward) onUserEarnedReward}) async {
-    if (kIsWeb) return false;
+  Future<bool> showRewardedAdOrLoad({
+    required Function(RewardItem reward) onUserEarnedReward,
+    VoidCallback? onDismissed,
+  }) async {
+    if (kIsWeb) {
+      onDismissed?.call();
+      return false;
+    }
 
     if (_rewardedAd != null) {
-      _showRewardedAdInstance(_rewardedAd!, onUserEarnedReward);
+      _showRewardedAdInstance(_rewardedAd!, onUserEarnedReward, onDismissed);
       _rewardedAd = null;
       loadRewardedAd(); // Preload next
       return true;
@@ -115,12 +121,13 @@ class AdService {
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
-          _showRewardedAdInstance(ad, onUserEarnedReward);
+          _showRewardedAdInstance(ad, onUserEarnedReward, onDismissed);
           loadRewardedAd(); // Preload next
           completer.complete(true);
         },
         onAdFailedToLoad: (error) {
           debugPrint('Rewarded ad load failed: $error');
+          onDismissed?.call();
           completer.complete(false);
         },
       ),
@@ -132,7 +139,14 @@ class AdService {
   VoidCallback? onAdOpened;
   VoidCallback? onAdClosed;
 
-  void _showRewardedAdInstance(RewardedAd ad, Function(RewardItem reward) onUserEarnedReward) {
+  void _showRewardedAdInstance(
+    RewardedAd ad,
+    Function(RewardItem reward) onUserEarnedReward, [
+    VoidCallback? onDismissed,
+  ]) {
+    bool earnedReward = false;
+    RewardItem? earnedRewardItem;
+
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdShowedFullScreenContent: (ad) {
         debugPrint('Rewarded Ad showed full screen content.');
@@ -141,14 +155,20 @@ class AdService {
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
         onAdClosed?.call();
+        if (earnedReward && earnedRewardItem != null) {
+          onUserEarnedReward(earnedRewardItem!);
+        }
+        onDismissed?.call();
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
         ad.dispose();
         onAdClosed?.call();
+        onDismissed?.call();
       },
     );
     ad.show(onUserEarnedReward: (ad, reward) {
-      onUserEarnedReward(reward);
+      earnedReward = true;
+      earnedRewardItem = reward;
     });
   }
 
@@ -175,18 +195,14 @@ class AdService {
     );
   }
 
-  /// Custom Interstitial frequency rule evaluation:
-  /// - Levels 1 - 5: No Interstitial Ad
-  /// - Levels 6 - 15: Every 2 levels (Level 6, 8, 10, 12, 14)
-  /// - Levels 16+: Every level (Level 16, 17, 18...)
+  /// Custom Interstitial frequency rule evaluation (Option B - Balanced 2-level gap):
+  /// - Levels 1 - 10: No Interstitial Ad (zero ads)
+  /// - Levels 11+: Every 3 levels (Level 13, 16, 19, 22, 25...), leaving a full 2-level gap
   static bool shouldShowInterstitialOnLevelComplete(int completedLevel) {
-    if (completedLevel < 6) {
+    if (completedLevel <= 10) {
       return false;
-    } else if (completedLevel <= 15) {
-      return completedLevel % 2 == 0;
-    } else {
-      return true;
     }
+    return (completedLevel - 10) % 3 == 0;
   }
 
   /// Show Interstitial Ad if available or load on-demand

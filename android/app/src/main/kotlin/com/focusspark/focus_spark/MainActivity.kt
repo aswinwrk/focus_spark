@@ -1,29 +1,32 @@
 package com.focusspark.focus_spark
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodChannel
-import kotlin.math.*
-
-import android.content.Context
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import kotlin.math.*
 
 class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "com.focusspark.focus_spark/audio"
         private const val SAMPLE_RATE = 44100
+        private const val CHUNK_SIZE = 2048
     }
 
     @Volatile
-    private var isAmbientPlaying = false
-    private var ambientThread: Thread? = null
+    private var ambientMediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var currentAmbientVolume = 0.35f
+    private val ambientLock = Any()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -36,9 +39,13 @@ class MainActivity : FlutterActivity() {
                 "playTone" -> {
                     val frequency = (call.argument<Any>("frequency") as? Number)?.toDouble() ?: 440.0
                     val duration  = (call.argument<Any>("duration")  as? Number)?.toDouble() ?: 0.2
+                    val volume    = (call.argument<Any>("volume")    as? Number)?.toDouble() ?: 0.28
                     Thread {
-                        playTone(frequency, duration)
-                    }.start()
+                        playTone(frequency, duration, volume)
+                    }.apply {
+                        isDaemon = true
+                        start()
+                    }
                     result.success(null)
                 }
                 "startAmbientMusic" -> {
@@ -49,6 +56,11 @@ class MainActivity : FlutterActivity() {
                     stopNativeAmbientMusic()
                     result.success(null)
                 }
+                "setAmbientVolume" -> {
+                    val volume = (call.argument<Any>("volume") as? Number)?.toFloat() ?: 0.50f
+                    setNativeAmbientVolume(volume)
+                    result.success(null)
+                }
                 "vibrate" -> {
                     val durationMs = (call.argument<Any>("durationMs") as? Number)?.toLong() ?: 40L
                     triggerNativeVibration(durationMs)
@@ -57,6 +69,16 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun onPause() {
+        stopNativeAmbientMusic()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopNativeAmbientMusic()
+        super.onDestroy()
     }
 
     private fun triggerNativeVibration(durationMs: Long) {
@@ -88,86 +110,92 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startNativeAmbientMusic() {
-        if (isAmbientPlaying) return
-        isAmbientPlaying = true
-
-        ambientThread = Thread {
-            // Upbeat Dual-Harmony Arcade Electro Melody (142 BPM)
-            val melodyNotes = doubleArrayOf(
-                // Bar 1: C Major
-                523.25, 659.25, 783.99, 1046.50, 783.99, 659.25, 783.99, 1046.50,
-                // Bar 2: G Major
-                392.00, 493.88, 587.33, 783.99, 587.33, 493.88, 587.33, 783.99,
-                // Bar 3: A Minor
-                440.00, 523.25, 659.25, 880.00, 659.25, 523.25, 659.25, 880.00,
-                // Bar 4: F Major
-                349.23, 440.00, 523.25, 698.46, 523.25, 440.00, 523.25, 698.46
-            )
-
-            val harmonyNotes = doubleArrayOf(
-                // Bar 1
-                329.63, 392.00, 523.25, 659.25, 523.25, 392.00, 523.25, 659.25,
-                // Bar 2
-                246.94, 293.66, 392.00, 493.88, 392.00, 293.66, 392.00, 493.88,
-                // Bar 3
-                261.63, 329.63, 440.00, 523.25, 440.00, 329.63, 440.00, 523.25,
-                // Bar 4
-                220.00, 261.63, 349.23, 440.00, 349.23, 261.63, 349.23, 440.00
-            )
-
-            val bassNotes = doubleArrayOf(
-                130.81, 0.0, 130.81, 0.0, 130.81, 0.0, 130.81, 0.0,
-                98.00,  0.0, 98.00,  0.0, 98.00,  0.0, 98.00,  0.0,
-                110.00, 0.0, 110.00, 0.0, 110.00, 0.0, 110.00, 0.0,
-                87.31,  0.0, 87.31,  0.0, 87.31,  0.0, 87.31,  0.0
-            )
-
-            var stepIdx = 0
-            val stepDurationMs = 210L
-
-            while (isAmbientPlaying) {
-                val leadFreq = melodyNotes[stepIdx]
-                val harmFreq = harmonyNotes[stepIdx]
-                val bassFreq = bassNotes[stepIdx]
-
-                playDualTone(leadFreq, harmFreq, bassFreq, 0.18)
-                stepIdx = (stepIdx + 1) % melodyNotes.size
-
-                try {
-                    Thread.sleep(stepDurationMs)
-                } catch (e: InterruptedException) {
-                    break
-                }
-            }
-        }.apply { start() }
-    }
-
     private fun stopNativeAmbientMusic() {
-        isAmbientPlaying = false
-        ambientThread?.interrupt()
-        ambientThread = null
+        synchronized(ambientLock) {
+            try {
+                ambientMediaPlayer?.let { player ->
+                    if (player.isPlaying) {
+                        player.stop()
+                    }
+                    player.release()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("FocusSpark", "Error stopping native ambient music: ${e.message}")
+            } finally {
+                ambientMediaPlayer = null
+            }
+        }
     }
 
-    private fun playDualTone(leadFreq: Double, harmFreq: Double, bassFreq: Double, durationSeconds: Double) {
-        val numSamples = (SAMPLE_RATE * durationSeconds).toInt().coerceAtLeast(1)
-        val fadeLen = (SAMPLE_RATE * 0.005).toInt()
-        val buffer = ShortArray(numSamples)
-        val amplitude = Short.MAX_VALUE * 0.12
+    private fun setNativeAmbientVolume(volume: Float) {
+        synchronized(ambientLock) {
+            currentAmbientVolume = volume.coerceIn(0.0f, 1.0f)
+            try {
+                ambientMediaPlayer?.setVolume(currentAmbientVolume, currentAmbientVolume)
+            } catch (e: Exception) {
+                android.util.Log.e("FocusSpark", "Error setting ambient volume: ${e.message}")
+            }
+        }
+    }
+
+    private fun startNativeAmbientMusic() {
+        stopNativeAmbientMusic()
+        synchronized(ambientLock) {
+            try {
+                val player = MediaPlayer.create(this, R.raw.brain_reboot_music)
+                if (player != null) {
+                    player.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_GAME)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    player.isLooping = true
+                    player.setVolume(currentAmbientVolume, currentAmbientVolume)
+                    player.start()
+                    ambientMediaPlayer = player
+                } else {
+                    android.util.Log.e("FocusSpark", "Failed to load R.raw.brain_reboot_music")
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("FocusSpark", "Error starting native ambient music: ${e.message}")
+            }
+        }
+    }
+
+    private fun playTone(frequency: Double, durationSeconds: Double, volume: Double = 0.28) {
+        val safeDuration  = durationSeconds.coerceAtLeast(0.08)
+        val safeVolume    = volume.coerceIn(0.0, 0.85)
+        val numSamples    = (SAMPLE_RATE * safeDuration).toInt().coerceAtLeast(1)
+        val attackSamples = (SAMPLE_RATE * 0.012).toInt().coerceAtLeast(1) // 12 ms gentle attack
+        val tailSamples   = (SAMPLE_RATE * 0.030).toInt().coerceAtLeast(1) // 30 ms smooth release
+        val buffer        = ShortArray(numSamples)
+        val amplitude     = Short.MAX_VALUE * safeVolume                   // Balanced non-harsh volume
 
         for (i in 0 until numSamples) {
-            var sample = amplitude * sin(2.0 * PI * leadFreq * i / SAMPLE_RATE)
-            if (harmFreq > 0) {
-                sample += amplitude * 0.6 * sin(2.0 * PI * harmFreq * i / SAMPLE_RATE)
-            }
-            if (bassFreq > 0) {
-                sample += amplitude * 0.8 * sin(2.0 * PI * bassFreq * i / SAMPLE_RATE)
-            }
+            val t = i.toDouble() / SAMPLE_RATE
+            val phase = 2.0 * PI * frequency * t
 
-            val fadeIn = if (i < fadeLen) 0.5 * (1 - cos(PI * i / fadeLen)) else 1.0
-            val fadeOut = if (i >= numSamples - fadeLen) 0.5 * (1 - cos(PI * (numSamples - i) / fadeLen)) else 1.0
+            // Warm acoustic marimba / kalimba timbre:
+            // Silky sine fundamental + subtle 2nd harmonic warmth only in the initial transient
+            val fundamental = sin(phase)
+            val warmOvertone = 0.14 * exp(-12.0 * t) * sin(2.0 * phase)
+            val sig = fundamental + warmOvertone
 
-            buffer[i] = (sample * fadeIn * fadeOut).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            // Natural organic pluck decay instead of a flat electronic beep
+            val progress = i.toDouble() / numSamples.toDouble()
+            val organicDecay = exp(-3.2 * progress)
+
+            val fadeIn = if (i < attackSamples) {
+                0.5 * (1.0 - cos(PI * i / attackSamples))
+            } else 1.0
+
+            val fadeOut = if (i >= numSamples - tailSamples) {
+                0.5 * (1.0 - cos(PI * (numSamples - i) / tailSamples))
+            } else 1.0
+
+            val sample = (amplitude * sig * organicDecay * fadeIn * fadeOut).toInt()
+            buffer[i] = sample.coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
 
         val minBufSize = AudioTrack.getMinBufferSize(
@@ -181,7 +209,7 @@ class MainActivity : FlutterActivity() {
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
             .setAudioFormat(
@@ -198,64 +226,13 @@ class MainActivity : FlutterActivity() {
         try {
             audioTrack.write(buffer, 0, numSamples)
             audioTrack.play()
-            val sleepMs = (durationSeconds * 1000).toLong() + 10L
-            Thread.sleep(sleepMs)
-        } catch (_: Exception) {
+            val playbackMs = (safeDuration * 1000).toLong() + 25L
+            Thread.sleep(playbackMs)
         } finally {
             try {
                 audioTrack.stop()
                 audioTrack.release()
             } catch (_: Exception) {}
-        }
-    }
-
-    private fun playTone(frequency: Double, durationSeconds: Double) {
-        val numSamples = (SAMPLE_RATE * durationSeconds).toInt().coerceAtLeast(1)
-        val fadeLen    = (SAMPLE_RATE * 0.005).toInt()   // 5 ms fade window
-        val buffer     = ShortArray(numSamples)
-        val amplitude  = Short.MAX_VALUE * 0.55           // 55% volume
-
-        for (i in 0 until numSamples) {
-            val sample = amplitude * sin(2.0 * PI * frequency * i / SAMPLE_RATE)
-            val fadeIn  = if (i < fadeLen) 0.5 * (1 - cos(PI * i / fadeLen)) else 1.0
-            val fadeOut = if (i >= numSamples - fadeLen)
-                0.5 * (1 - cos(PI * (numSamples - i) / fadeLen)) else 1.0
-            buffer[i] = (sample * fadeIn * fadeOut).toInt().toShort()
-        }
-
-        val minBufSize = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        val bufSizeBytes = (numSamples * 2).coerceAtLeast(minBufSize)
-
-        val audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .build()
-            )
-            .setBufferSizeInBytes(bufSizeBytes)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-
-        try {
-            audioTrack.write(buffer, 0, numSamples)
-            audioTrack.play()
-            val playbackMs = (durationSeconds * 1000).toLong() + 20L
-            Thread.sleep(playbackMs)
-        } finally {
-            audioTrack.stop()
-            audioTrack.release()
         }
     }
 }

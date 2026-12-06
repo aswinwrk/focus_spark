@@ -15,7 +15,7 @@ AudioService getAudioService() => WebAudioService();
 
 class WebAudioService implements AudioService {
   @override
-  void playTone(double frequency, double durationSeconds) {
+  void playTone(double frequency, double durationSeconds, {double volume = 0.28}) {
     try {
       _playSparkTone(frequency, durationSeconds);
     } catch (e) {
@@ -39,6 +39,11 @@ class WebAudioService implements AudioService {
     } catch (e) {
       debugPrint('WebAudioService stopAmbientMusic error: $e');
     }
+  }
+
+  @override
+  void setAmbientVolume(double volume) {
+    // Web audio volume adjustment stub
   }
 
   @override

@@ -1,0 +1,176 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+class StorageService {
+  static const String keyHighScore = 'brain_reboot_high_score';
+  static const String keyZenMode = 'brain_reboot_zen_mode';
+  static const String keyMusicMuted = 'brain_reboot_is_music_muted';
+  static const String keySfxMuted = 'brain_reboot_is_sfx_muted';
+  static const String keyHapticsMuted = 'brain_reboot_is_haptics_muted';
+  static const String keyPlayerName = 'brain_reboot_player_name';
+  static const String keyThemeIndex = 'brain_reboot_theme_index';
+  static const String keySeenTutorial = 'brain_reboot_has_seen_tutorial';
+  static const String keyHallOfFame = 'brain_reboot_hall_of_fame';
+  static const String keyHasActiveGame = 'brain_reboot_has_active_game';
+  static const String keyCurrentLevel = 'brain_reboot_current_level';
+  static const String keyCurrentStreak = 'brain_reboot_current_streak';
+  static const String keyCurrentSequence = 'brain_reboot_current_sequence';
+  static const String keyLastUserId = 'brain_reboot_last_play_games_user_id';
+
+  // Legacy Fallback Keys
+  static const String legacyHighScore = 'focus_spark_high_score';
+  static const String legacyPlayerName = 'focus_spark_player_name';
+  static const String legacyHallOfFame = 'focus_spark_hall_of_fame';
+
+  final SharedPreferences _prefs;
+  String? _currentUserId;
+
+  StorageService(this._prefs) {
+    final cachedId = _prefs.getString(keyLastUserId)?.trim();
+    if (cachedId != null && cachedId.isNotEmpty) {
+      _currentUserId = cachedId;
+    }
+  }
+
+  static Future<StorageService> init() async {
+    final prefs = await SharedPreferences.getInstance();
+    return StorageService(prefs);
+  }
+
+  /// Sets the active Google Play Games player ID so scores & progress are cleanly separated per account.
+  void setUserId(String? userId) {
+    final normalized = (userId != null && userId.trim().isNotEmpty) ? userId.trim() : null;
+    _currentUserId = normalized;
+    if (normalized != null) {
+      _prefs.setString(keyLastUserId, normalized);
+    } else {
+      _prefs.remove(keyLastUserId);
+    }
+  }
+
+  String? get currentUserId => _currentUserId;
+
+  String _userKey(String baseKey) {
+    if (_currentUserId == null || _currentUserId!.isEmpty) {
+      return baseKey;
+    }
+    return '${_currentUserId}_$baseKey';
+  }
+
+  int getHighScore() {
+    return _prefs.getInt(_userKey(keyHighScore)) ??
+        (_currentUserId == null ? (_prefs.getInt(legacyHighScore) ?? 0) : 0);
+  }
+
+  Future<bool> setHighScore(int score) {
+    return _prefs.setInt(_userKey(keyHighScore), score);
+  }
+
+  bool getZenMode() {
+    return _prefs.getBool(keyZenMode) ?? false;
+  }
+
+  Future<bool> setZenMode(bool value) {
+    return _prefs.setBool(keyZenMode, value);
+  }
+
+  bool isMusicMuted() {
+    return _prefs.getBool(keyMusicMuted) ?? false;
+  }
+
+  Future<bool> setMusicMuted(bool value) {
+    return _prefs.setBool(keyMusicMuted, value);
+  }
+
+  bool isSfxMuted() {
+    return _prefs.getBool(keySfxMuted) ?? false;
+  }
+
+  Future<bool> setSfxMuted(bool value) {
+    return _prefs.setBool(keySfxMuted, value);
+  }
+
+  bool isHapticsMuted() {
+    return _prefs.getBool(keyHapticsMuted) ?? false;
+  }
+
+  Future<bool> setHapticsMuted(bool value) {
+    return _prefs.setBool(keyHapticsMuted, value);
+  }
+
+  String getPlayerName() {
+    return _prefs.getString(_userKey(keyPlayerName)) ??
+        _prefs.getString(keyPlayerName) ??
+        _prefs.getString(legacyPlayerName) ??
+        'You';
+  }
+
+  Future<bool> setPlayerName(String name) {
+    return _prefs.setString(_userKey(keyPlayerName), name);
+  }
+
+  int getThemeIndex() {
+    return _prefs.getInt(keyThemeIndex) ?? 0;
+  }
+
+  Future<bool> setThemeIndex(int index) {
+    return _prefs.setInt(keyThemeIndex, index);
+  }
+
+  bool hasSeenTutorial() {
+    return _prefs.getBool(_userKey(keySeenTutorial)) ??
+        _prefs.getBool(keySeenTutorial) ??
+        false;
+  }
+
+  Future<bool> setSeenTutorial(bool value) {
+    return _prefs.setBool(_userKey(keySeenTutorial), value);
+  }
+
+  String getHallOfFameJson() {
+    return _prefs.getString(_userKey(keyHallOfFame)) ??
+        _prefs.getString(keyHallOfFame) ??
+        _prefs.getString(legacyHallOfFame) ??
+        '';
+  }
+
+  Future<bool> setHallOfFameJson(String jsonStr) {
+    return _prefs.setString(_userKey(keyHallOfFame), jsonStr);
+  }
+
+  bool hasActiveGame() {
+    return _prefs.getBool(_userKey(keyHasActiveGame)) ?? false;
+  }
+
+  int getCurrentLevel() {
+    return _prefs.getInt(_userKey(keyCurrentLevel)) ?? 1;
+  }
+
+  int getCurrentStreak() {
+    return _prefs.getInt(_userKey(keyCurrentStreak)) ?? 0;
+  }
+
+  String getCurrentSequenceStr() {
+    return _prefs.getString(_userKey(keyCurrentSequence)) ?? '';
+  }
+
+  Future<void> saveActiveGame({
+    required int level,
+    required int streak,
+    required List<int> sequence,
+  }) async {
+    final safeLevel = level < 1 ? 1 : level;
+    await Future.wait([
+      _prefs.setBool(_userKey(keyHasActiveGame), true),
+      _prefs.setInt(_userKey(keyCurrentLevel), safeLevel),
+      _prefs.setInt(_userKey(keyCurrentStreak), streak),
+      _prefs.setString(_userKey(keyCurrentSequence), sequence.join(',')),
+    ]);
+  }
+
+  Future<void> clearActiveGame() async {
+    await Future.wait([
+      _prefs.setBool(_userKey(keyHasActiveGame), false),
+      _prefs.remove(_userKey(keyCurrentSequence)),
+    ]);
+  }
+}
