@@ -69,8 +69,8 @@ class _LevelRoadmapModalState extends State<LevelRoadmapModal> {
   @override
   Widget build(BuildContext context) {
     final theme = widget.theme;
-    final effectiveBest = math.max(widget.currentLevel, widget.highScoreLevel);
-    final maxTargetLevel = math.max(effectiveBest + 8, 25);
+    final effectiveBest = widget.highScoreLevel;
+    final maxTargetLevel = math.max(math.max(widget.currentLevel, effectiveBest) + 8, 25);
 
     return Dialog(
       backgroundColor: Colors.transparent,

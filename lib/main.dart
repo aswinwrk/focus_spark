@@ -451,8 +451,9 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         }
       }
 
-      if (_level > _highScore) {
-        _highScore = _level;
+      final int clearedLevel = _level > 1 ? _level - 1 : 0;
+      if (clearedLevel > _highScore) {
+        _highScore = clearedLevel;
         needsHighScoreSave = true;
         scoreToSave = _highScore;
       }
@@ -1549,10 +1550,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           _sequence.add(_random.nextInt(9));
           _syncSequenceLengthToLevel();
           _freeHintsRemainingInLevel = 1;
-          if (_level > _sessionMaxLevel) _sessionMaxLevel = _level;
+          if (completedLevel > _sessionMaxLevel) _sessionMaxLevel = completedLevel;
           if (_currentStreak > _sessionMaxStreak) _sessionMaxStreak = _currentStreak;
-          if (_level > _highScore) {
-            _highScore = _level;
+          if (completedLevel > _highScore) {
+            _highScore = completedLevel;
             shouldPersistHighScore = true;
           }
 
@@ -2597,7 +2598,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                 Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
                                 _buildHUDItem('STREAK', '$_currentStreak 🔥', theme, fontSize: 11.0),
                                 Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
-                                _buildHUDItem('BEST', 'LVL ${math.max(_level, _highScore)}', theme, fontSize: 11.0),
+                                _buildHUDItem('BEST', 'LVL $_highScore', theme, fontSize: 11.0),
                               ],
                             ),
                           ),
@@ -2733,36 +2734,38 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           ),
         ],
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text('🔄', style: TextStyle(fontSize: 16)),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Reverse Round!',
-                style: GoogleFonts.orbitron(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('🔄', style: TextStyle(fontSize: 16)),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Reverse Round!',
+                    style: GoogleFonts.orbitron(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  Text(
+                    'Tap the pattern backwards — last tile first!',
+                    style: GoogleFonts.spaceGrotesk(
+                      fontSize: 9,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white.withValues(alpha: 0.90),
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                'Tap the pattern backwards — last tile first!',
-                style: GoogleFonts.spaceGrotesk(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white.withValues(alpha: 0.90),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+            ),
+          ],
+        ),
     );
   }
 
@@ -3101,7 +3104,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                               : null),
                                       _buildHUDItem(
                                           'BEST',
-                                          math.max(_level, _highScore).toString(),
+                                          _highScore.toString(),
                                           theme),
                                     ],
                                   ),
@@ -3669,7 +3672,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                       Expanded(
                         child: _buildHUDItem(
                             'BEST SCORE',
-                            'LVL ${math.max(_level, _highScore)}',
+                            'LVL $_highScore',
                             theme,
                             fontSize: 14.0),
                       ),
@@ -3701,12 +3704,15 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                       ),
                     ),
                     icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                    label: Text(
-                      'CONTINUE TO LEVEL $_level',
-                      style: GoogleFonts.orbitron(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.2,
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'CONTINUE TO LEVEL $_level',
+                        style: GoogleFonts.orbitron(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.2,
+                        ),
                       ),
                     ),
                   ),
@@ -3807,7 +3813,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       context,
       theme: theme,
       currentLevel: _level,
-      highScoreLevel: math.max(_level, _highScore),
+      highScoreLevel: _highScore,
     ).then((_) {
       if (mounted) {
         onDismiss?.call();

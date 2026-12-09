@@ -92,5 +92,65 @@ void main() {
       await tester.tap(find.byIcon(Icons.home_outlined));
       await tester.pump(const Duration(milliseconds: 100));
     });
+
+    testWidgets('Completing a level updates BEST SCORE to completed level instead of next level',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 4,
+        StorageService.keyCurrentStreak: 3,
+        StorageService.keyCurrentSequence: '0,1,2,3',
+        StorageService.keyHighScore: 3,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('CONTINUE (LVL 4)'), findsOneWidget);
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 700));
+
+      // Before completing Level 4, gameplay HUD BEST should be 3 (not 4)
+      expect(find.text('BEST'), findsWidgets);
+      expect(find.text('3'), findsWidgets);
+
+      // Wait for 4-tile playback to complete and enter input phase
+      await tester.pump(const Duration(milliseconds: 2800));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+
+      // Tap tiles 1, 2, 3, 4 (indices 0, 1, 2, 3) inside the 3x3 GridView
+      for (final label in ['1', '2', '3', '4']) {
+        final tileFinder = find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        );
+        await tester.tap(tileFinder);
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+
+      // Advance past the 850ms celebration delay to show Level Complete modal
+      await tester.pump(const Duration(milliseconds: 1000));
+
+      final dialogFinder = find.byType(Dialog);
+      expect(dialogFinder, findsOneWidget);
+      expect(find.descendant(of: dialogFinder, matching: find.text('LEVEL 4 COMPLETED!')), findsOneWidget);
+      expect(find.descendant(of: dialogFinder, matching: find.text('NEXT LEVEL')), findsOneWidget);
+      expect(find.descendant(of: dialogFinder, matching: find.text('LVL 5')), findsOneWidget);
+      expect(find.descendant(of: dialogFinder, matching: find.text('BEST SCORE')), findsOneWidget);
+      expect(find.descendant(of: dialogFinder, matching: find.text('LVL 4')), findsOneWidget);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getInt(StorageService.keyHighScore), 4);
+
+      // Dismiss Level Complete modal via MAIN MENU so no Level 5 playback timers remain pending
+      await tester.tap(find.descendant(of: dialogFinder, matching: find.text('MAIN MENU')));
+      await tester.pump(const Duration(milliseconds: 200));
+    });
   });
 }

@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'audio_service.dart';
 
 @JS('window.playSparkTone')
-external void _playSparkTone(double frequency, double duration);
+external void _playSparkTone(double frequency, double duration, double volume);
 
 @JS('window.startAmbientMusic')
 external void _startAmbientMusicJS();
@@ -11,13 +11,16 @@ external void _startAmbientMusicJS();
 @JS('window.stopAmbientMusic')
 external void _stopAmbientMusicJS();
 
+@JS('window.setAmbientVolume')
+external void _setAmbientVolumeJS(double volume);
+
 AudioService getAudioService() => WebAudioService();
 
 class WebAudioService implements AudioService {
   @override
   void playTone(double frequency, double durationSeconds, {double volume = 0.28}) {
     try {
-      _playSparkTone(frequency, durationSeconds);
+      _playSparkTone(frequency, durationSeconds, volume);
     } catch (e) {
       debugPrint('WebAudioService playTone error: $e');
     }
@@ -43,7 +46,11 @@ class WebAudioService implements AudioService {
 
   @override
   void setAmbientVolume(double volume) {
-    // Web audio volume adjustment stub
+    try {
+      _setAmbientVolumeJS(volume);
+    } catch (e) {
+      debugPrint('WebAudioService setAmbientVolume error: $e');
+    }
   }
 
   @override
