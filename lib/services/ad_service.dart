@@ -114,21 +114,37 @@ class AdService {
       return true;
     }
 
-    // Try loading on-demand if not preloaded yet
+    // Try loading on-demand if not preloaded yet (with timeout so offline doesn't hang)
     final completer = Completer<bool>();
+    final timeoutTimer = Timer(const Duration(seconds: 3), () {
+      if (!completer.isCompleted) {
+        debugPrint('Rewarded ad load timed out (possibly offline).');
+        onDismissed?.call();
+        completer.complete(false);
+      }
+    });
+
     RewardedAd.load(
       adUnitId: rewardedAdUnitId,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
+          timeoutTimer.cancel();
+          if (completer.isCompleted) {
+            ad.dispose();
+            return;
+          }
           _showRewardedAdInstance(ad, onUserEarnedReward, onDismissed);
           loadRewardedAd(); // Preload next
           completer.complete(true);
         },
         onAdFailedToLoad: (error) {
+          timeoutTimer.cancel();
           debugPrint('Rewarded ad load failed: $error');
-          onDismissed?.call();
-          completer.complete(false);
+          if (!completer.isCompleted) {
+            onDismissed?.call();
+            completer.complete(false);
+          }
         },
       ),
     );
@@ -220,19 +236,35 @@ class AdService {
     }
 
     final completer = Completer<bool>();
+    final timeoutTimer = Timer(const Duration(seconds: 3), () {
+      if (!completer.isCompleted) {
+        debugPrint('Interstitial ad load timed out (possibly offline).');
+        onDismissed?.call();
+        completer.complete(false);
+      }
+    });
+
     InterstitialAd.load(
       adUnitId: interstitialAdUnitId,
       request: const AdRequest(),
       adLoadCallback: InterstitialAdLoadCallback(
         onAdLoaded: (ad) {
+          timeoutTimer.cancel();
+          if (completer.isCompleted) {
+            ad.dispose();
+            return;
+          }
           _showInterstitialAdInstance(ad, onDismissed);
           loadInterstitialAd();
           completer.complete(true);
         },
         onAdFailedToLoad: (error) {
+          timeoutTimer.cancel();
           debugPrint('Interstitial ad load failed: $error');
-          onDismissed?.call();
-          completer.complete(false);
+          if (!completer.isCompleted) {
+            onDismissed?.call();
+            completer.complete(false);
+          }
         },
       ),
     );

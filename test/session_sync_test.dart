@@ -47,6 +47,56 @@ void main() {
       expect(storage.getCurrentSequenceStr(), '1,3,5');
       expect(storage.getHighScore(), 3);
     });
+
+    test('Migrating offline guest progress to Play Games account preserves higher scores and keeps other accounts isolated', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = await StorageService.init();
+
+      // Player plays offline as Guest up to Level 8 (High Score 7)
+      await storage.saveActiveGame(
+        level: 8,
+        streak: 7,
+        sequence: [0, 1, 2, 3, 4, 5, 6, 7],
+      );
+      await storage.setHighScore(7);
+      await storage.setSeenTutorial(true);
+
+      // Player taps Leaderboard & connects Play Games Account 1
+      await storage.migrateGuestToUser('play_account_1');
+      expect(storage.currentUserId, 'play_account_1');
+      expect(storage.getHighScore(), 7);
+      expect(storage.hasActiveGame(), true);
+      expect(storage.getCurrentLevel(), 8);
+      expect(storage.getCurrentSequenceStr(), '0,1,2,3,4,5,6,7');
+      expect(storage.hasSeenTutorial(), true);
+
+      // Switching to Account 2 on the same device must NOT inherit Account 1's migrated guest data
+      storage.setUserId('play_account_2');
+      expect(storage.getHighScore(), 0);
+      expect(storage.hasActiveGame(), false);
+      expect(storage.getCurrentLevel(), 1);
+      expect(storage.hasSeenTutorial(), false);
+    });
+
+    test('Migrating offline guest progress keeps existing higher account high score', () async {
+      SharedPreferences.setMockInitialValues({
+        'play_account_1_${StorageService.keyHighScore}': 15,
+        'play_account_1_${StorageService.keyHasActiveGame}': true,
+        'play_account_1_${StorageService.keyCurrentLevel}': 16,
+        'play_account_1_${StorageService.keyCurrentSequence}':
+            '0,1,2,3,4,5,6,7,8,0,1,2,3,4,5,6',
+      });
+      final storage = await StorageService.init();
+
+      // Offline guest reaches Level 4 (High Score 3)
+      await storage.saveActiveGame(level: 4, streak: 3, sequence: [1, 2, 3, 4]);
+      await storage.setHighScore(3);
+
+      // Signing into Account 1 preserves its higher Level 16 / High Score 15
+      await storage.migrateGuestToUser('play_account_1');
+      expect(storage.getHighScore(), 15);
+      expect(storage.getCurrentLevel(), 16);
+    });
   });
 
   group('Level vs Sequence Synchronization Regression', () {

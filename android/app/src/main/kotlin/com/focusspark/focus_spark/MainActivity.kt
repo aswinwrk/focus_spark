@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.google.android.gms.games.PlayGamesSdk
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -18,6 +19,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "com.focusspark.focus_spark/audio"
+        private const val PLAY_GAMES_CHANNEL = "com.focusspark.focus_spark/play_games"
         private const val SAMPLE_RATE = 44100
         private const val CHUNK_SIZE = 2048
     }
@@ -27,6 +29,8 @@ class MainActivity : FlutterActivity() {
     @Volatile
     private var currentAmbientVolume = 0.35f
     private val ambientLock = Any()
+    @Volatile
+    private var isPlayGamesInitialized = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -68,6 +72,52 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            PLAY_GAMES_CHANNEL
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "initPlayGames" -> {
+                    ensurePlayGamesInitialized()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun ensurePlayGamesInitialized() {
+        if (isPlayGamesInitialized) return
+        try {
+            PlayGamesSdk.initialize(this)
+
+            // PlayGamesInitProvider is disabled on startup to avoid offline/account popups.
+            // Sync current resumed Activity into Play Games SDK's lifecycle tracker so
+            // interactive sign-in opened from Leaderboard can launch its UI cleanly.
+            try {
+                val zzfClass = Class.forName("com.google.android.gms.games.internal.zzf")
+                val zzaMethod = zzfClass.getMethod("zza", android.app.Application::class.java)
+                val zzfInstance = zzaMethod.invoke(null, application)
+                if (zzfInstance != null) {
+                    for (field in zzfClass.declaredFields) {
+                        if (android.app.Application.ActivityLifecycleCallbacks::class.java.isAssignableFrom(field.type)) {
+                            field.isAccessible = true
+                            val callbacks = field.get(zzfInstance) as? android.app.Application.ActivityLifecycleCallbacks
+                            callbacks?.onActivityStarted(this)
+                            callbacks?.onActivityResumed(this)
+                            break
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("FocusSpark", "PlayGames activity lifecycle sync note: ${e.message}")
+            }
+
+            isPlayGamesInitialized = true
+        } catch (e: Exception) {
+            android.util.Log.e("FocusSpark", "PlayGamesSdk lazy init error: ${e.message}")
         }
     }
 

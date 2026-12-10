@@ -99,8 +99,10 @@ class StorageService {
 
   String getPlayerName() {
     return _prefs.getString(_userKey(keyPlayerName)) ??
-        _prefs.getString(keyPlayerName) ??
-        _prefs.getString(legacyPlayerName) ??
+        (_currentUserId == null
+            ? (_prefs.getString(keyPlayerName) ??
+                _prefs.getString(legacyPlayerName))
+            : null) ??
         'You';
   }
 
@@ -118,8 +120,9 @@ class StorageService {
 
   bool hasSeenTutorial() {
     return _prefs.getBool(_userKey(keySeenTutorial)) ??
-        _prefs.getBool(keySeenTutorial) ??
-        false;
+        (_currentUserId == null
+            ? (_prefs.getBool(keySeenTutorial) ?? false)
+            : false);
   }
 
   Future<bool> setSeenTutorial(bool value) {
@@ -128,9 +131,82 @@ class StorageService {
 
   String getHallOfFameJson() {
     return _prefs.getString(_userKey(keyHallOfFame)) ??
-        _prefs.getString(keyHallOfFame) ??
-        _prefs.getString(legacyHallOfFame) ??
+        (_currentUserId == null
+            ? (_prefs.getString(keyHallOfFame) ??
+                _prefs.getString(legacyHallOfFame))
+            : null) ??
         '';
+  }
+
+  /// Merges offline guest progress/high score into [userId] when transitioning
+  /// from an unauthenticated guest session (`_currentUserId == null`) to a
+  /// signed-in Play Games account, then clears the unprefixed guest keys so
+  /// a different account signing in later does not inherit them.
+  Future<void> migrateGuestToUser(String userId) async {
+    final normalized = userId.trim();
+    if (normalized.isEmpty) return;
+
+    // Only migrate when currently in guest mode (no prior signed-in account)
+    if (_currentUserId != null) {
+      setUserId(normalized);
+      return;
+    }
+
+    final int guestHighScore = _prefs.getInt(keyHighScore) ??
+        (_prefs.getInt(legacyHighScore) ?? 0);
+    final bool guestHasActive = _prefs.getBool(keyHasActiveGame) ?? false;
+    final int guestLevel = _prefs.getInt(keyCurrentLevel) ?? 1;
+    final int guestStreak = _prefs.getInt(keyCurrentStreak) ?? 0;
+    final String guestSeq = _prefs.getString(keyCurrentSequence) ?? '';
+    final bool guestSeenTut = _prefs.getBool(keySeenTutorial) ?? false;
+    final String guestHall = _prefs.getString(keyHallOfFame) ??
+        (_prefs.getString(legacyHallOfFame) ?? '');
+
+    setUserId(normalized);
+
+    final List<Future<dynamic>> writes = [];
+    final int acctHighScore = _prefs.getInt(_userKey(keyHighScore)) ?? 0;
+    if (guestHighScore > acctHighScore) {
+      writes.add(_prefs.setInt(_userKey(keyHighScore), guestHighScore));
+    }
+
+    final bool acctHasActive = _prefs.getBool(_userKey(keyHasActiveGame)) ?? false;
+    final int acctLevel = _prefs.getInt(_userKey(keyCurrentLevel)) ?? 1;
+    if (guestHasActive && (!acctHasActive || guestLevel > acctLevel)) {
+      final int safeLevel = guestLevel < 1 ? 1 : guestLevel;
+      writes.add(_prefs.setBool(_userKey(keyHasActiveGame), true));
+      writes.add(_prefs.setInt(_userKey(keyCurrentLevel), safeLevel));
+      writes.add(_prefs.setInt(_userKey(keyCurrentStreak), guestStreak));
+      writes.add(_prefs.setString(_userKey(keyCurrentSequence), guestSeq));
+    }
+
+    final bool acctSeenTut = _prefs.getBool(_userKey(keySeenTutorial)) ?? false;
+    if (guestSeenTut && !acctSeenTut) {
+      writes.add(_prefs.setBool(_userKey(keySeenTutorial), true));
+    }
+
+    final String acctHall = _prefs.getString(_userKey(keyHallOfFame)) ?? '';
+    if (guestHall.isNotEmpty && acctHall.isEmpty) {
+      writes.add(_prefs.setString(_userKey(keyHallOfFame), guestHall));
+    }
+
+    // Remove unprefixed guest keys after migration so future accounts stay isolated
+    for (final k in const [
+      keyHighScore,
+      keyHasActiveGame,
+      keyCurrentLevel,
+      keyCurrentStreak,
+      keyCurrentSequence,
+      keySeenTutorial,
+      keyHallOfFame,
+      keyPlayerName,
+    ]) {
+      writes.add(_prefs.remove(k));
+    }
+
+    if (writes.isNotEmpty) {
+      await Future.wait(writes);
+    }
   }
 
   Future<bool> setHallOfFameJson(String jsonStr) {

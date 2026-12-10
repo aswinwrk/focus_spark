@@ -1,0 +1,3 @@
+-keep class com.google.android.gms.games.PlayGamesSdk { *; }
+-keep class com.google.android.gms.games.internal.zzf { *; }
+-keep class com.google.android.gms.games.internal.zze { *; }

@@ -49,11 +49,19 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             ndk {
                 debugSymbolLevel = "FULL"
             }
         }
     }
+}
+
+dependencies {
+    implementation("com.google.android.gms:play-services-games-v2:21.0.0")
 }
 
 flutter {

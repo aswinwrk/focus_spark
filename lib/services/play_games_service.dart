@@ -21,17 +21,48 @@ class PlayGamesPlayerInfo {
 /// Handles authentication, score submission, and native leaderboard display.
 class PlayGamesService {
   static const String _leaderboardId = 'CgkIoMGk--0UEAIQAA';
+  static const MethodChannel _initChannel =
+      MethodChannel('com.focusspark.focus_spark/play_games');
   static Completer<bool>? _authCompleter;
   static String? _lastAuthError;
+  static bool _isInitializedInSession = false;
+  static bool _hasConnectedInSession = false;
 
-  /// Signs in (if needed) and retrieves both [playerId] and [playerName] in a
-  /// single platform roundtrip so account switching resolves fast without
-  /// redundant avatar/player stream queries.
-  static Future<PlayGamesPlayerInfo?> signInAndFetchPlayer() async {
+  static bool get hasConnectedInSession => _hasConnectedInSession;
+  static String? get lastAuthError => _lastAuthError;
+
+  /// Lazily initializes the Google Play Games SDK only when the player
+  /// explicitly interacts with Play Games (e.g. tapping Leaderboard).
+  static Future<void> ensureInitialized() async {
+    if (_isInitializedInSession || kIsWeb) return;
     try {
-      final signedIn = await signIn();
-      if (!signedIn) return null;
+      await _initChannel.invokeMethod<void>('initPlayGames');
+      _isInitializedInSession = true;
+    } on MissingPluginException {
+      // Safe no-op in unit tests / unsupported platforms
+    } catch (e) {
+      debugPrint('PlayGames ensureInitialized error: $e');
+    }
+  }
 
+  /// Fetches the Play Games player info. When [allowPrompt] is false, this is
+  /// strictly skipped unless Play Games was already initialized in this session.
+  static Future<PlayGamesPlayerInfo?> signInAndFetchPlayer({
+    bool allowPrompt = true,
+  }) async {
+    try {
+      if (!allowPrompt && !_isInitializedInSession) {
+        return null;
+      }
+      await ensureInitialized();
+      bool signedIn = _hasConnectedInSession ? await isSignedIn() : false;
+      if (!signedIn) {
+        if (!allowPrompt) return null;
+        signedIn = await signIn();
+        if (!signedIn) return null;
+      }
+
+      _hasConnectedInSession = true;
       final playerData = await GamesServices.player.first
           .timeout(const Duration(seconds: 4), onTimeout: () => null);
       if (playerData == null) return null;
@@ -57,7 +88,8 @@ class PlayGamesService {
   /// Check whether the player is genuinely signed in to Google Play Games natively.
   static Future<bool> isSignedIn() async {
     try {
-      return await GamesServices.isSignedIn;
+      return await GamesServices.isSignedIn
+          .timeout(const Duration(seconds: 4), onTimeout: () => false);
     } catch (e) {
       debugPrint('PlayGames isSignedIn check error: $e');
       return false;
@@ -107,11 +139,14 @@ class PlayGamesService {
     _authCompleter = completer;
     _lastAuthError = null;
     try {
+      await ensureInitialized();
       final res = await GamesServices.signIn();
       debugPrint('PlayGames signIn response: $res');
 
-      final signedIn = await GamesServices.isSignedIn;
-      if (!signedIn) {
+      final signedIn = res == 'Success' || await isSignedIn();
+      if (signedIn) {
+        _hasConnectedInSession = true;
+      } else {
         _lastAuthError = 'Sign-in finished (res: $res), but Play Games reports not authenticated (check SHA-1 & Testers in Play Console).';
       }
       completer.complete(signedIn);
@@ -147,10 +182,17 @@ class PlayGamesService {
 
   /// Opens the official native Google Play Games leaderboard sheet.
   /// Returns [LeaderboardOpenResult] with opened status and exact error if failed.
-  static Future<LeaderboardOpenResult> showLeaderboard() async {
+  static Future<LeaderboardOpenResult> showLeaderboard({bool skipSignIn = false}) async {
     try {
-      var signedIn = await isSignedIn();
+      await ensureInitialized();
+      var signedIn = _hasConnectedInSession || await isSignedIn();
       if (!signedIn) {
+        if (skipSignIn) {
+          return LeaderboardOpenResult(
+            opened: false,
+            error: _lastAuthError ?? 'Play Games sign-in was cancelled or failed.',
+          );
+        }
         signedIn = await signIn();
         if (!signedIn) {
           return LeaderboardOpenResult(

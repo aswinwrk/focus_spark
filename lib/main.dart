@@ -170,7 +170,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   bool _showReverseAnnouncementOverlay = false;
 
   // Google Play Games multi-account sync coordination
-  Future<void>? _activeSyncFuture;
+  Future<bool>? _activeSyncFuture;
 
   @override
   void initState() {
@@ -198,8 +198,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       duration: const Duration(milliseconds: 900),
     )..repeat(reverse: true);
 
-    // Start storage load and Play Games sign-in immediately during splash
-    // so account-specific progress is ready before Home Screen becomes interactive.
+    // Start local storage load immediately during splash so offline play starts
+    // without blocking on Play Games sign-in popups.
     _initStorageAndAuth();
     _initAdMobBanner();
 
@@ -305,9 +305,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       if (!_isMusicMuted && _splashStage == 2) {
         AudioService.instance.startAmbientMusic();
       }
-      if (_splashStage == 2) {
-        _syncPlayGamesUserAndSettings();
-      }
     }
   }
 
@@ -318,7 +315,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     } catch (e) {
       debugPrint('Load settings error: $e');
     }
-    await _syncPlayGamesUserAndSettings();
   }
 
   Future<void> _loadSettings() async {
@@ -326,21 +322,26 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     await _loadSettingsFromStorage();
   }
 
-  Future<void> _syncPlayGamesUserAndSettings() {
+  Future<bool> _syncPlayGamesUserAndSettings({bool interactive = false}) async {
     if (_activeSyncFuture != null) {
-      return _activeSyncFuture!;
+      final bool previousResult = await _activeSyncFuture!;
+      if (previousResult || !interactive) return previousResult;
     }
-    final Future<void> syncFuture = _performPlayGamesUserSync().whenComplete(() {
+    final Future<bool> syncFuture =
+        _performPlayGamesUserSync(interactive: interactive).whenComplete(() {
       _activeSyncFuture = null;
     });
     _activeSyncFuture = syncFuture;
     return syncFuture;
   }
 
-  Future<void> _performPlayGamesUserSync() async {
+  Future<bool> _performPlayGamesUserSync({bool interactive = false}) async {
     try {
-      final profile = await PlayGamesService.signInAndFetchPlayer();
-      if (profile == null || !mounted) return;
+      final profile = await PlayGamesService.signInAndFetchPlayer(
+        allowPrompt: interactive,
+      );
+      if (profile == null) return false;
+      if (!mounted) return true;
 
       _storageService ??= await StorageService.init();
       final playerId = profile.playerId;
@@ -370,22 +371,29 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
             AudioService.instance.setAmbientVolume(0.35);
           }
 
-          _storageService!.setUserId(playerId);
+          if (previousUserId == null) {
+            await _storageService!.migrateGuestToUser(playerId);
+          } else {
+            _storageService!.setUserId(playerId);
+          }
           if (playerName != null && playerName.isNotEmpty) {
             await _storageService!.setPlayerName(playerName);
           }
           await _loadSettingsFromStorage(
             preserveActiveGameplay: preserveActiveGameplay,
           );
-
-          final userHighScore = _storageService!.getHighScore();
-          if (userHighScore > 0) {
-            PlayGamesService.submitScore(userHighScore);
-          }
         }
+
+        final int bestToSubmit = math.max(_highScore, _storageService!.getHighScore());
+        if (bestToSubmit > 0) {
+          await PlayGamesService.submitScore(bestToSubmit);
+        }
+        return true;
       }
+      return false;
     } catch (e) {
       debugPrint('Sync Play Games User error: $e');
+      return false;
     }
   }
 
@@ -561,8 +569,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
 
     final String jsonStr = jsonEncode(_leaderboard.map((e) => e.toJson()).toList());
     await _storageService?.setHallOfFameJson(jsonStr);
-    // Also submit to Google Play Games leaderboard
-    await PlayGamesService.submitScore(level);
+    // Submit to Google Play Games leaderboard only if Play Games is connected in this session
+    if (PlayGamesService.hasConnectedInSession) {
+      await PlayGamesService.submitScore(level);
+    }
     if (mounted) setState(() {});
   }
 
@@ -2918,8 +2928,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
             if (!_isMusicMuted) {
               AudioService.instance.startAmbientMusic();
             }
-            // Verify active Google Play Games account when entering Home Screen
-            _syncPlayGamesUserAndSettings();
           }
         },
       );
@@ -3857,8 +3865,23 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
 
   Future<void> _showLeaderboardModal(BuildContext context, GameTheme theme) async {
     HapticFeedback.selectionClick();
-    // Directly open Google Play Games official leaderboard
-    final result = await PlayGamesService.showLeaderboard();
+    // Connect to Google Play Games only when the player taps Leaderboard
+    final bool synced = await _syncPlayGamesUserAndSettings(interactive: true);
+    final bool signedIn = synced ||
+        (PlayGamesService.hasConnectedInSession && await PlayGamesService.isSignedIn());
+    if (!mounted) return;
+
+    if (signedIn && !synced && _highScore > 0) {
+      await PlayGamesService.submitScore(_highScore);
+    }
+
+    final LeaderboardOpenResult result = signedIn
+        ? await PlayGamesService.showLeaderboard(skipSignIn: true)
+        : LeaderboardOpenResult(
+            opened: false,
+            error: PlayGamesService.lastAuthError ??
+                'Could not sign in to Google Play Games. Check your internet connection and try again.',
+          );
     if (!result.opened && mounted) {
       showDialog(
         context: this.context,
