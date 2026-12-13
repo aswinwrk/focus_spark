@@ -112,7 +112,7 @@ class _FullScreenSplashScreenState extends State<FullScreenSplashScreen>
                               child: Text(
                                 'BRAIN REBOOT',
                                 textAlign: TextAlign.center,
-                                style: GoogleFonts.orbitron(
+                                style: GoogleFonts.exo2(
                                   fontSize: 42,
                                   fontWeight: FontWeight.w900,
                                   letterSpacing: 6.5,
@@ -144,13 +144,17 @@ class _FullScreenSplashScreenState extends State<FullScreenSplashScreen>
                             width: 1,
                           ),
                         ),
-                        child: Text(
-                          'CLEAR BRAIN FOG & ELEVATE FOCUS',
-                          style: GoogleFonts.spaceGrotesk(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 3.0,
-                            color: const Color(0xFF00E5FF).withValues(alpha: 0.9),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'CLEAR BRAIN FOG & ELEVATE FOCUS',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.exo2(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 2.6,
+                              color: const Color(0xFF00E5FF).withValues(alpha: 0.9),
+                            ),
                           ),
                         ),
                       ),
@@ -214,7 +218,7 @@ class _FullScreenSplashScreenState extends State<FullScreenSplashScreen>
                                 ),
                                 child: Text(
                                   'INITIALIZING MATRIX... $percent%',
-                                  style: GoogleFonts.orbitron(
+                                  style: GoogleFonts.exo2(
                                     fontSize: 10,
                                     fontWeight: FontWeight.bold,
                                     letterSpacing: 2.2,

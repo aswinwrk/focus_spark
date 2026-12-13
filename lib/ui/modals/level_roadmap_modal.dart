@@ -109,7 +109,7 @@ class _LevelRoadmapModalState extends State<LevelRoadmapModal> {
                           const SizedBox(width: 8),
                           Text(
                             'LEVEL ROADMAP',
-                            style: GoogleFonts.orbitron(
+                            style: GoogleFonts.exo2(
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
                               letterSpacing: 2.0,

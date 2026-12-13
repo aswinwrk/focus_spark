@@ -9,6 +9,9 @@ class StorageService {
   static const String keyPlayerName = 'brain_reboot_player_name';
   static const String keyThemeIndex = 'brain_reboot_theme_index';
   static const String keySeenTutorial = 'brain_reboot_has_seen_tutorial';
+  static const String keySeenHintTip = 'brain_reboot_has_seen_hint_tip';
+  static const String keySeenSpotlightOnboarding =
+      'brain_reboot_has_seen_spotlight_onboarding';
   static const String keyHallOfFame = 'brain_reboot_hall_of_fame';
   static const String keyHasActiveGame = 'brain_reboot_has_active_game';
   static const String keyCurrentLevel = 'brain_reboot_current_level';
@@ -129,6 +132,28 @@ class StorageService {
     return _prefs.setBool(_userKey(keySeenTutorial), value);
   }
 
+  bool hasSeenHintTip() {
+    return _prefs.getBool(_userKey(keySeenHintTip)) ??
+        (_currentUserId == null
+            ? (_prefs.getBool(keySeenHintTip) ?? false)
+            : false);
+  }
+
+  Future<bool> setSeenHintTip(bool value) {
+    return _prefs.setBool(_userKey(keySeenHintTip), value);
+  }
+
+  bool hasSeenSpotlightOnboarding() {
+    return _prefs.getBool(_userKey(keySeenSpotlightOnboarding)) ??
+        (_currentUserId == null
+            ? (_prefs.getBool(keySeenSpotlightOnboarding) ?? false)
+            : false);
+  }
+
+  Future<bool> setSeenSpotlightOnboarding(bool value) {
+    return _prefs.setBool(_userKey(keySeenSpotlightOnboarding), value);
+  }
+
   String getHallOfFameJson() {
     return _prefs.getString(_userKey(keyHallOfFame)) ??
         (_currentUserId == null
@@ -159,6 +184,9 @@ class StorageService {
     final int guestStreak = _prefs.getInt(keyCurrentStreak) ?? 0;
     final String guestSeq = _prefs.getString(keyCurrentSequence) ?? '';
     final bool guestSeenTut = _prefs.getBool(keySeenTutorial) ?? false;
+    final bool guestSeenHintTip = _prefs.getBool(keySeenHintTip) ?? false;
+    final bool guestSeenSpotlight =
+        _prefs.getBool(keySeenSpotlightOnboarding) ?? false;
     final String guestHall = _prefs.getString(keyHallOfFame) ??
         (_prefs.getString(legacyHallOfFame) ?? '');
 
@@ -185,6 +213,17 @@ class StorageService {
       writes.add(_prefs.setBool(_userKey(keySeenTutorial), true));
     }
 
+    final bool acctSeenHintTip = _prefs.getBool(_userKey(keySeenHintTip)) ?? false;
+    if (guestSeenHintTip && !acctSeenHintTip) {
+      writes.add(_prefs.setBool(_userKey(keySeenHintTip), true));
+    }
+
+    final bool acctSeenSpotlight =
+        _prefs.getBool(_userKey(keySeenSpotlightOnboarding)) ?? false;
+    if (guestSeenSpotlight && !acctSeenSpotlight) {
+      writes.add(_prefs.setBool(_userKey(keySeenSpotlightOnboarding), true));
+    }
+
     final String acctHall = _prefs.getString(_userKey(keyHallOfFame)) ?? '';
     if (guestHall.isNotEmpty && acctHall.isEmpty) {
       writes.add(_prefs.setString(_userKey(keyHallOfFame), guestHall));
@@ -198,6 +237,8 @@ class StorageService {
       keyCurrentStreak,
       keyCurrentSequence,
       keySeenTutorial,
+      keySeenHintTip,
+      keySeenSpotlightOnboarding,
       keyHallOfFame,
       keyPlayerName,
     ]) {

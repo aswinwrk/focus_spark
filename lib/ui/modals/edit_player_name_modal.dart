@@ -94,7 +94,7 @@ class _EditPlayerNameModalState extends State<EditPlayerNameModal> {
                 const SizedBox(width: 8),
                 Text(
                   'EDIT GAMER TAG',
-                  style: GoogleFonts.orbitron(
+                  style: GoogleFonts.exo2(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
                     letterSpacing: 2.0,

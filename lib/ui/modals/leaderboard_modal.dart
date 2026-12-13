@@ -71,7 +71,7 @@ class LeaderboardModal extends StatelessWidget {
                     const SizedBox(width: 8),
                     Text(
                       'HALL OF FAME',
-                      style: GoogleFonts.orbitron(
+                      style: GoogleFonts.exo2(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 2.0,
