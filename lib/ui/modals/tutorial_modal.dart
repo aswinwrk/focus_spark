@@ -108,8 +108,8 @@ class TutorialModal extends StatelessWidget {
                     ),
                     _buildInstructionItem(
                       '4',
-                      'Second-Chance Hearts & Free Hints 💡❤️',
-                      'Each round gives you Heart shield(s) to retry a wrong move without losing your streak, plus 1 FREE Hint per level whenever you get stuck!',
+                      'Watch Again & Free Hints 🔁💡',
+                      'Forgot the pattern? Tap WATCH AGAIN once per level to replay it safely, or use HINT (FREE) to light up the next tile!',
                       theme,
                     ),
                     _buildInstructionItem(

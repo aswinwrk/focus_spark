@@ -140,15 +140,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   int _spotlightStepIndex = 0;
 
   final GlobalKey _gridSpotlightKey = GlobalKey();
-  final GlobalKey _livesSpotlightKey = GlobalKey();
+  final GlobalKey _watchAgainSpotlightKey = GlobalKey();
   final GlobalKey _hintSpotlightKey = GlobalKey();
 
-  // Second-Chance Shield Heart State
-  int _remainingLivesInLevel = 1;
-  int? _shieldMissTile;
-  Timer? _shieldMissTimer;
-  bool _isRetryPauseActive = false;
-  Timer? _retryPauseTimer;
+  int _freeReplaysRemainingInLevel = 1;
 
   // Tutorial display preferences
   bool _hasSeenTutorial = false;
@@ -187,7 +182,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   // Praise Text Overlay State
   String? _activePraiseText;
   Color _activePraiseColor = const Color(0xFFA78BFA);
-  bool _isPraiseRetryBanner = false;
 
   int _splashStage = 0;
   StorageService? _storageService;
@@ -284,12 +278,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     _particleManager.dispose();
     _cancelInputTimer();
     _cancelTapFlash();
-    _cancelShieldMiss();
-    _cancelRetryPause();
     super.dispose();
   }
-
-  int _maxLivesForLevel(int level) => (_isReverseLevel(level) || level >= 5) ? 2 : 1;
 
   int _nextRandomTile({int? avoidTile}) {
     if (avoidTile == null || avoidTile < 0 || avoidTile >= 9 || _level > 12) {
@@ -403,8 +393,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
 
           if (isExplicitAccountSwitch && _gameState != GameState.startScreen) {
             _cancelInputTimer();
-            _cancelShieldMiss();
-            _cancelRetryPause();
             _playbackSessionId++;
             setState(() {
               _gameState = GameState.startScreen;
@@ -413,8 +401,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               _activePlaybackTile = null;
               _showReverseAnnouncementOverlay = false;
               _correctErrorTile = null;
-              _shieldMissTile = null;
-              _isRetryPauseActive = false;
               _cancelTapFlash();
               _activeTapTile = null;
               _hintedTile = null;
@@ -693,17 +679,11 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   // ── Praise Text Engine ───────────────────────────────────────────────────
-  void _triggerPraiseText(
-    String text,
-    Color glowColor, {
-    Duration duration = const Duration(milliseconds: 1400),
-    bool isRetryBanner = false,
-  }) {
-    _praiseController.duration = duration;
+  void _triggerPraiseText(String text, Color glowColor) {
+    _praiseController.duration = const Duration(milliseconds: 1400);
     setState(() {
       _activePraiseText = text;
       _activePraiseColor = glowColor;
-      _isPraiseRetryBanner = isRetryBanner;
     });
     _praiseController.forward(from: 0.0);
   }
@@ -1060,8 +1040,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     void launchGame() {
       if (!mounted) return;
       _cancelInputTimer();
-      _cancelShieldMiss();
-      _cancelRetryPause();
       _particleManager.clear();
       _playbackSessionId++;
       final currentSession = _playbackSessionId;
@@ -1078,8 +1056,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _isTutorialWaitingForTap = false;
         _activePlaybackTile = null;
         _correctErrorTile = null;
-        _shieldMissTile = null;
-        _isRetryPauseActive = false;
         _cancelTapFlash();
         _activeTapTile = null;
         _sequence.clear();
@@ -1091,7 +1067,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _sessionMaxStreak = 0;
         _showSessionSummary = false;
         _freeHintsRemainingInLevel = 1;
-        _remainingLivesInLevel = _maxLivesForLevel(1);
+        _freeReplaysRemainingInLevel = 1;
         _hintedTile = null;
         _showHintCoachTip = false;
         _isHintNudged = false;
@@ -1146,8 +1122,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
 
   void _continueSession() async {
     _cancelInputTimer();
-    _cancelShieldMiss();
-    _cancelRetryPause();
     _particleManager.clear();
     _playbackSessionId++;
     final currentSession = _playbackSessionId;
@@ -1167,20 +1141,18 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _activePlaybackTile = null;
       _showReverseAnnouncementOverlay = false;
       _correctErrorTile = null;
-      _shieldMissTile = null;
-      _isRetryPauseActive = false;
       _cancelTapFlash();
       _activeTapTile = null;
       _playerInput.clear();
       _showSessionSummary = false;
       _freeHintsRemainingInLevel = 1;
+      _freeReplaysRemainingInLevel = 1;
       _hintedTile = null;
       _showHintCoachTip = false;
       _isHintNudged = false;
       _tileEntryScales = List.filled(9, 0.0);
 
       if (_level < 1) _level = 1;
-      _remainingLivesInLevel = _maxLivesForLevel(_level);
       final int prevLen = _sequence.length;
       _syncSequenceLengthToLevel();
       needsRepairedSave = (_sequence.length != prevLen);
@@ -1211,7 +1183,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   // ── Playback Engine ──────────────────────────────────────────────────────
-  Future<void> _runPlayback() async {
+  Future<void> _runPlayback({bool skipReverseAnnouncement = false}) async {
     if (_gameState != GameState.playback) return;
     _syncSequenceLengthToLevel();
     final currentSession = _playbackSessionId;
@@ -1219,22 +1191,19 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     final bool isTutorialMode = _isVisualTutorialActive && _level <= 2;
 
     final bool isReverseMode = _isReverseLevel(_level);
-    _cancelRetryPause();
+    final bool showReverseBanner = isReverseMode && !skipReverseAnnouncement;
     if (mounted) {
       setState(() {
-        _remainingLivesInLevel = _maxLivesForLevel(_level);
-        _shieldMissTile = null;
-        _isRetryPauseActive = false;
         _isSpotlightOnboardingActive = false;
         _spotlightStepIndex = 0;
         _showHintCoachTip = false;
         _isHintNudged = false;
-        if (isReverseMode) {
+        if (showReverseBanner) {
           _showReverseAnnouncementOverlay = true;
         }
       });
     }
-    if (isReverseMode) {
+    if (showReverseBanner) {
       _playReverseLevelWarningTone();
       _triggerHaptic(HapticType.heavy);
     }
@@ -1245,8 +1214,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     final int activeMs = isTutorialMode ? 1000 : (speedMs * 0.72).round();
     final int gapMs = isTutorialMode ? 600 : (speedMs - activeMs);
 
-    // Pre-playback pause (500ms for tutorial since user already tapped to watch, 2.2s for Reverse Mode announcement)
-    final int prePauseMs = isTutorialMode ? 500 : (isReverseMode ? 2200 : 300);
+    // Pre-playback pause (500ms for tutorial, 2.2s for Reverse Mode announcement, 300ms standard)
+    final int prePauseMs = isTutorialMode ? 500 : (showReverseBanner ? 2200 : 300);
     await Future.delayed(Duration(milliseconds: prePauseMs));
     if (_showReverseAnnouncementOverlay && mounted) {
       setState(() => _showReverseAnnouncementOverlay = false);
@@ -1307,9 +1276,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _cancelInputTimer();
         return;
       }
-      if (_isRetryPauseActive) {
-        return;
-      }
       _elapsedInputTime += 0.05;
       final pct = (1.0 - (_elapsedInputTime / _totalInputTime)).clamp(0.0, 1.0);
       _inputTimerPercentage = pct;
@@ -1349,17 +1315,12 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
 
   void _handleTimeout() {
     if (_gameState != GameState.playerInput) return;
-    _cancelShieldMiss();
-    _cancelRetryPause();
     _triggerHaptic(HapticType.error);
     final int errorSession = _playbackSessionId;
     final int? expectedTile = _expectedTileIndex(_playerInput.length);
     setState(() {
       _gameState = GameState.errorTransition;
       _currentStreak = 0;
-      _remainingLivesInLevel = 0;
-      _shieldMissTile = null;
-      _isRetryPauseActive = false;
       _correctErrorTile = expectedTile;
       _hintedTile = null;
       _showHintCoachTip = false;
@@ -1396,15 +1357,11 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     if (_gameState == GameState.playback || _gameState == GameState.playerInput) {
       _cancelInputTimer();
       _cancelTapFlash();
-      _cancelShieldMiss();
-      _cancelRetryPause();
       _playbackSessionId++;
       setState(() {
         _gameState = GameState.paused;
         _activePlaybackTile = null;
         _activeTapTile = null;
-        _shieldMissTile = null;
-        _isRetryPauseActive = false;
         _isSpotlightOnboardingActive = false;
         _spotlightStepIndex = 0;
         _showHintCoachTip = false;
@@ -1465,22 +1422,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _showHintCoachTip = false;
         _isHintNudged = false;
       });
-      _playDirectRewardedAd(theme);
-    }
-  }
-
-  void _showTestInterstitialOverlay({VoidCallback? onDismissed}) {
-    onDismissed?.call();
-  }
-
-  void _playDirectRewardedAd(GameTheme theme) async {
-    if (_isAdActive) return;
-    _cancelInputTimer();
-    HapticFeedback.mediumImpact();
-
-    final shown = await AdService.instance.showRewardedAdOrLoad(
-      onUserEarnedReward: (reward) {
-        if (mounted) {
+      _playDirectRewardedAd(
+        theme,
+        offlineRewardLabel: 'extra hints',
+        onRewardEarned: () {
           if (_gameState != GameState.playerInput) {
             setState(() {
               _gameState = GameState.playerInput;
@@ -1488,6 +1433,28 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           }
           _startInputTimer();
           _triggerHint();
+        },
+      );
+    }
+  }
+
+  void _showTestInterstitialOverlay({VoidCallback? onDismissed}) {
+    onDismissed?.call();
+  }
+
+  void _playDirectRewardedAd(
+    GameTheme theme, {
+    required VoidCallback onRewardEarned,
+    String offlineRewardLabel = 'extra hints',
+  }) async {
+    if (_isAdActive) return;
+    _cancelInputTimer();
+    HapticFeedback.mediumImpact();
+
+    final shown = await AdService.instance.showRewardedAdOrLoad(
+      onUserEarnedReward: (reward) {
+        if (mounted) {
+          onRewardEarned();
         }
       },
       onDismissed: () {
@@ -1508,10 +1475,13 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       });
     }
 
-    _showAdNotAvailableDialog(theme);
+    _showAdNotAvailableDialog(theme, offlineRewardLabel: offlineRewardLabel);
   }
 
-  void _showAdNotAvailableDialog(GameTheme theme) async {
+  void _showAdNotAvailableDialog(
+    GameTheme theme, {
+    String offlineRewardLabel = 'extra hints',
+  }) async {
     HapticFeedback.lightImpact();
     _cancelInputTimer();
     await showDialog(
@@ -1554,7 +1524,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           ],
         ),
         content: Text(
-          'Please connect to the internet to watch an ad and unlock extra hints.',
+          'Please connect to the internet to watch an ad and unlock $offlineRewardLabel.',
           style: TextStyle(
             color: theme.textPrimary.withValues(alpha: 0.85),
             fontSize: 13,
@@ -1598,8 +1568,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   // ── Go Home ──────────────────────────────────────────────────────────────
   void _goHome() async {
     _cancelInputTimer();
-    _cancelShieldMiss();
-    _cancelRetryPause();
     _particleManager.clear();
     _playbackSessionId++; // Cancel any active async playback loops
     _syncSequenceLengthToLevel();
@@ -1611,8 +1579,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _activePlaybackTile = null;
       _showReverseAnnouncementOverlay = false;
       _correctErrorTile = null;
-      _shieldMissTile = null;
-      _isRetryPauseActive = false;
       _isSpotlightOnboardingActive = false;
       _spotlightStepIndex = 0;
       _cancelTapFlash();
@@ -1634,8 +1600,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   // ── Reset Session ────────────────────────────────────────────────────────
   void _resetSession() {
     _cancelInputTimer();
-    _cancelShieldMiss();
-    _cancelRetryPause();
     _particleManager.clear();
     _playbackSessionId++; // Cancel any active async playback loops
 
@@ -1652,12 +1616,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _playerInput.clear();
       _level = 1;
       _currentStreak = 0;
-      _remainingLivesInLevel = _maxLivesForLevel(1);
+      _freeReplaysRemainingInLevel = 1;
       _activePlaybackTile = null;
       _showReverseAnnouncementOverlay = false;
       _correctErrorTile = null;
-      _shieldMissTile = null;
-      _isRetryPauseActive = false;
       _isSpotlightOnboardingActive = false;
       _spotlightStepIndex = 0;
       _cancelTapFlash();
@@ -1703,39 +1665,39 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     });
   }
 
-  void _cancelShieldMiss() {
-    _shieldMissTimer?.cancel();
-    _shieldMissTimer = null;
-  }
-
-  void _scheduleShieldMissClear(int tileIndex) {
-    _cancelShieldMiss();
-    _shieldMissTimer = Timer(const Duration(milliseconds: 550), () {
-      if (mounted && _shieldMissTile == tileIndex) {
-        setState(() => _shieldMissTile = null);
-      }
+  void _startWatchAgainPlayback() {
+    _cancelInputTimer();
+    _cancelTapFlash();
+    _playbackSessionId++;
+    setState(() {
+      _gameState = GameState.playback;
+      _activePlaybackTile = null;
+      _activeTapTile = null;
+      _hintedTile = null;
+      _showHintCoachTip = false;
+      _isHintNudged = false;
+      _playerInput.clear();
+      _syncSequenceLengthToLevel();
     });
+    HapticFeedback.selectionClick();
+    _runPlayback(skipReverseAnnouncement: true);
   }
 
-  void _cancelRetryPause() {
-    _retryPauseTimer?.cancel();
-    _retryPauseTimer = null;
-  }
+  void _onWatchAgainPressed(GameTheme theme) {
+    if (_gameState != GameState.playerInput || _isAdActive) return;
 
-  void _startRetryPause() {
-    _cancelRetryPause();
-    final int pauseSession = _playbackSessionId;
-    _retryPauseTimer = Timer(const Duration(milliseconds: 1800), () {
-      if (mounted &&
-          _playbackSessionId == pauseSession &&
-          _gameState == GameState.playerInput &&
-          _isRetryPauseActive) {
-        setState(() {
-          _isRetryPauseActive = false;
-          _shieldMissTile = null;
-        });
-      }
-    });
+    if (_freeReplaysRemainingInLevel > 0) {
+      setState(() {
+        _freeReplaysRemainingInLevel--;
+      });
+      _startWatchAgainPlayback();
+    } else {
+      _playDirectRewardedAd(
+        theme,
+        offlineRewardLabel: 'another replay',
+        onRewardEarned: _startWatchAgainPlayback,
+      );
+    }
   }
 
   // ── Tile Click ───────────────────────────────────────────────────────────
@@ -1744,7 +1706,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _startTutorialPlayback();
       return;
     }
-    if (_gameState != GameState.playerInput || _isRetryPauseActive) return;
+    if (_gameState != GameState.playerInput) return;
 
     final int? expectedIndex = _expectedTileIndex(_playerInput.length);
     if (expectedIndex == null) {
@@ -1763,11 +1725,9 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     final theme = _themes[_selectedThemeIndex];
 
     if (clickedIndex == expectedIndex) {
-      _cancelShieldMiss();
       _lastInputElapsedTime = _elapsedInputTime;
       _triggerConfirmedTapFlash(clickedIndex, theme);
       setState(() {
-        _shieldMissTile = null;
         _showHintCoachTip = false;
         _isHintNudged = false;
         _playerInput.add(clickedIndex);
@@ -1792,7 +1752,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           ));
           _syncSequenceLengthToLevel();
           _freeHintsRemainingInLevel = 1;
-          _remainingLivesInLevel = _maxLivesForLevel(_level);
+          _freeReplaysRemainingInLevel = 1;
           if (completedLevel > _sessionMaxLevel) _sessionMaxLevel = completedLevel;
           if (_currentStreak > _sessionMaxStreak) _sessionMaxStreak = _currentStreak;
           if (completedLevel > _highScore) {
@@ -1847,58 +1807,15 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           }
         });
       }
-    } else if (_remainingLivesInLevel > 0) {
-      // SECOND-CHANCE SHIELD HEART: retry only this step without losing streak or progress
-      _cancelTapFlash();
-      _lastInputElapsedTime = _elapsedInputTime;
-      setState(() {
-        _remainingLivesInLevel--;
-        _activeTapTile = null;
-        _shieldMissTile = clickedIndex;
-        _isRetryPauseActive = true;
-        if (_inputTimer != null && (_totalInputTime - _elapsedInputTime) < 4.5) {
-          _elapsedInputTime = math.max(0.0, _elapsedInputTime - 2.5);
-          final pct = (1.0 - (_elapsedInputTime / _totalInputTime)).clamp(0.0, 1.0);
-          _inputTimerPercentage = pct;
-          _timerNotifier.value = pct;
-        }
-        if (_freeHintsRemainingInLevel > 0 && !_isVisualTutorialActive) {
-          _isHintNudged = true;
-          if (!_hasSeenHintTip) {
-            _showHintCoachTip = true;
-          }
-        }
-      });
-      _scheduleShieldMissClear(clickedIndex);
-      _startRetryPause();
-      _triggerHaptic(HapticType.error);
-      if (!_isSfxMuted) {
-        AudioService.instance.playTone(174.61, 0.14);
-      }
-      final String retryMsg = _remainingLivesInLevel > 0
-          ? (_remainingLivesInLevel == 1
-              ? '1 ❤️ LEFT, TRY AGAIN'
-              : '$_remainingLivesInLevel ❤️ LEFT, TRY AGAIN')
-          : '0 ❤️ LEFT, CAREFUL';
-      _triggerPraiseText(
-        retryMsg,
-        const Color(0xFFF59E0B),
-        duration: const Duration(milliseconds: 1900),
-        isRetryBanner: true,
-      );
     } else {
-      // OUT OF HEARTS: reveal expected tile briefly & replay sequence
+      // FAILURE (zero-punishment rule: highlight expected tile & replay sequence)
       _cancelInputTimer();
       _cancelTapFlash();
-      _cancelShieldMiss();
-      _cancelRetryPause();
       final int errorSession = _playbackSessionId;
       setState(() {
         _gameState = GameState.errorTransition;
         _currentStreak = 0;
         _activeTapTile = null;
-        _shieldMissTile = null;
-        _isRetryPauseActive = false;
         _isSpotlightOnboardingActive = false;
         _spotlightStepIndex = 0;
         _showHintCoachTip = false;
@@ -1944,9 +1861,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
             ? '🔄 Watch pattern... Tap in REVERSE order!'
             : 'Watch the spark pattern carefully...';
       case GameState.playerInput:
-        if (_isRetryPauseActive) {
-          return 'Paused briefly — get ready to retry!';
-        }
         return isReverse
             ? '🔄 Tap the pattern in REVERSE order!'
             : 'Now replicate the pattern from memory.';
@@ -1969,17 +1883,13 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     final bool isRippleFlash = _rippleTileIndex == index;
     final bool isErrorFlash =
         _gameState == GameState.errorTransition && _correctErrorTile == index;
-    final bool isShieldMiss =
-        _gameState == GameState.playerInput && _shieldMissTile == index;
     final bool isSuccess = _gameState == GameState.successTransition;
     final bool isFlashing = isPlaybackFlash || isTapFlash || isHinted || isRippleFlash;
-    final bool inputLock = _gameState != GameState.playerInput || _isRetryPauseActive;
+    final bool inputLock = _gameState != GameState.playerInput;
 
     double scale = _tileEntryScales[index];
     if (isTapFlash) {
       scale *= 0.94;
-    } else if (isShieldMiss) {
-      scale *= 0.95;
     } else if (isFlashing) {
       scale *= 1.05;
     }
@@ -2001,8 +1911,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       tileColor = activeGlowColor.withValues(alpha: 0.85);
     } else if (isErrorFlash) {
       tileColor = const Color(0xFFEF4444).withValues(alpha: 0.75);
-    } else if (isShieldMiss) {
-      tileColor = const Color(0xFFEF4444).withValues(alpha: 0.42);
     } else if (isHovered && !inputLock) {
       tileColor = theme.tileDefault.withValues(alpha: 0.20);
     }
@@ -2025,12 +1933,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         color: const Color(0xFFEF4444).withValues(alpha: 0.80),
         blurRadius: 22,
         spreadRadius: 3,
-      );
-    } else if (isShieldMiss) {
-      glowShadow = BoxShadow(
-        color: const Color(0xFFEF4444).withValues(alpha: 0.55),
-        blurRadius: 14,
-        spreadRadius: 2,
       );
     }
 
@@ -2085,7 +1987,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               color: tileColor,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: isErrorFlash || isShieldMiss
+                color: isErrorFlash
                     ? const Color(0xFFEF4444)
                     : isSuccess
                         ? theme.successColor.withValues(alpha: 0.5)
@@ -2094,7 +1996,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                             : playerHitHighlight
                                 ? theme.accentColor.withValues(alpha: 0.6)
                                 : theme.panelBorder.withValues(alpha: 0.45),
-                width: isFlashing || isErrorFlash || isShieldMiss || isSuccess ? 2.0 : 1.0,
+                width: isFlashing || isErrorFlash || isSuccess ? 2.0 : 1.0,
               ),
               boxShadow: glowShadow != null
                   ? [glowShadow]
@@ -2293,48 +2195,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     );
   },
 );
-  }
-
-  // ── Lives HUD Item ───────────────────────────────────────────────────────
-  Widget _buildLivesHUDItem(GameTheme theme) {
-    final int maxLives = _maxLivesForLevel(_level);
-    final int activeLives = _remainingLivesInLevel.clamp(0, maxLives);
-    final Color heartColor = activeLives > 0
-        ? const Color(0xFFF43F5E)
-        : theme.textPrimary.withValues(alpha: 0.25);
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            'LIVES',
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.1,
-              color: theme.textPrimary.withValues(alpha: 0.5),
-            ),
-          ),
-        ),
-        const SizedBox(height: 5),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: List.generate(maxLives, (i) {
-            final bool filled = i < activeLives;
-            return Padding(
-              padding: EdgeInsets.only(left: i == 0 ? 0 : 3),
-              child: Icon(
-                filled ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                size: 16,
-                color: filled ? heartColor : theme.textPrimary.withValues(alpha: 0.28),
-              ),
-            );
-          }),
-        ),
-      ],
-    );
   }
 
   Widget _buildHintCoachTip(GameTheme theme, Color hintColor) {
@@ -2549,33 +2409,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
 
         final opacity = (1.0 - _praiseOpacityAnimation.value).clamp(0.0, 1.0);
         final scale = _praiseScaleAnimation.value.clamp(0.0, 1.4);
-        final translateY = (_isPraiseRetryBanner ? -18.0 : -40.0) * _praiseController.value;
-
-        final Widget textWidget = Text(
-          _activePraiseText!,
-          textAlign: TextAlign.center,
-          style: GoogleFonts.exo2(
-            fontSize: _isPraiseRetryBanner ? 16 : 26,
-            fontWeight: FontWeight.w900,
-            letterSpacing: _isPraiseRetryBanner ? 1.2 : 2.0,
-            color: Colors.white,
-            shadows: [
-              Shadow(
-                color: _activePraiseColor,
-                blurRadius: _isPraiseRetryBanner ? 18 : 28,
-              ),
-              Shadow(
-                color: _activePraiseColor.withValues(alpha: 0.8),
-                blurRadius: _isPraiseRetryBanner ? 10 : 16,
-              ),
-              const Shadow(
-                color: Colors.black,
-                blurRadius: 10,
-                offset: Offset(0, 4),
-              ),
-            ],
-          ),
-        );
+        final translateY = -40.0 * _praiseController.value;
 
         return Positioned.fill(
           child: IgnorePointer(
@@ -2588,32 +2422,34 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                     scale: scale,
                     child: Opacity(
                       opacity: opacity,
-                      child: _isPraiseRetryBanner
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 8,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          _activePraiseText!,
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.exo2(
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.8,
+                            color: Colors.white,
+                            shadows: [
+                              Shadow(
+                                color: _activePraiseColor,
+                                blurRadius: 28,
                               ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.72),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: _activePraiseColor.withValues(alpha: 0.85),
-                                  width: 1.5,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: _activePraiseColor.withValues(alpha: 0.35),
-                                    blurRadius: 16,
-                                  ),
-                                ],
+                              Shadow(
+                                color: _activePraiseColor.withValues(alpha: 0.8),
+                                blurRadius: 16,
                               ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: textWidget,
+                              const Shadow(
+                                color: Colors.black,
+                                blurRadius: 10,
+                                offset: Offset(0, 4),
                               ),
-                            )
-                          : textWidget,
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -3564,10 +3400,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                                     children: [
                                       _buildHUDItem('LEVEL', _level.toString(), theme),
-                                      KeyedSubtree(
-                                        key: _livesSpotlightKey,
-                                        child: _buildLivesHUDItem(theme),
-                                      ),
                                       _buildHUDItem('STREAK', _currentStreak.toString(), theme,
                                           valueColor: _currentStreak > 0
                                               ? theme.accentColor
@@ -3754,8 +3586,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                             : 1.0,
                                       ),
                                       elevation: 0,
+                                      minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                       padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 8),
+                                          horizontal: 9, vertical: 8),
                                       shape: RoundedRectangleBorder(
                                           borderRadius: BorderRadius.circular(12)),
                                     ),
@@ -3763,7 +3597,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                       _freeHintsRemainingInLevel > 0
                                           ? Icons.lightbulb_outline_rounded
                                           : Icons.ondemand_video_rounded,
-                                      size: 16,
+                                      size: 15,
                                       color: _freeHintsRemainingInLevel > 0
                                           ? freeHintColor
                                           : const Color(0xFFF59E0B),
@@ -3772,8 +3606,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                       _freeHintsRemainingInLevel > 0 ? 'HINT (FREE)' : 'HINT (+AD)',
                                       style: TextStyle(
                                         fontWeight: FontWeight.bold,
-                                        fontSize: 11,
-                                        letterSpacing: 0.8,
+                                        fontSize: 10.5,
+                                        letterSpacing: 0.6,
                                         color: _freeHintsRemainingInLevel > 0
                                             ? freeHintColor
                                             : const Color(0xFFF59E0B),
@@ -3781,7 +3615,60 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
+                                ElevatedButton.icon(
+                                  key: _watchAgainSpotlightKey,
+                                  onPressed: (_gameState != GameState.playerInput || _isAdActive)
+                                      ? null
+                                      : () => _onWatchAgainPressed(theme),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _freeReplaysRemainingInLevel > 0
+                                        ? const Color(0xFF38BDF8).withValues(alpha: 0.20)
+                                        : const Color(0xFFF59E0B).withValues(alpha: 0.22),
+                                    foregroundColor: theme.textPrimary,
+                                    disabledBackgroundColor:
+                                        theme.tileDefault.withValues(alpha: 0.4),
+                                    disabledForegroundColor:
+                                        theme.textPrimary.withValues(alpha: 0.3),
+                                    side: BorderSide(
+                                      color: _freeReplaysRemainingInLevel > 0
+                                          ? const Color(0xFF38BDF8).withValues(
+                                              alpha: _gameState == GameState.playerInput ? 0.72 : 0.4,
+                                            )
+                                          : const Color(0xFFF59E0B).withValues(alpha: 0.6),
+                                    ),
+                                    elevation: 0,
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 8),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12)),
+                                  ),
+                                  icon: Icon(
+                                    _freeReplaysRemainingInLevel > 0
+                                        ? Icons.replay_rounded
+                                        : Icons.ondemand_video_rounded,
+                                    size: 15,
+                                    color: _freeReplaysRemainingInLevel > 0
+                                        ? const Color(0xFF38BDF8)
+                                        : const Color(0xFFF59E0B),
+                                  ),
+                                  label: Text(
+                                    _freeReplaysRemainingInLevel > 0
+                                        ? 'WATCH AGAIN'
+                                        : 'WATCH (+AD)',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 10.5,
+                                      letterSpacing: 0.6,
+                                      color: _freeReplaysRemainingInLevel > 0
+                                          ? const Color(0xFF38BDF8)
+                                          : const Color(0xFFF59E0B),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
                                 TextButton(
                                   onPressed: (_gameState == GameState.successTransition ||
                                           _gameState == GameState.errorTransition)
@@ -3789,7 +3676,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                       : () => _confirmAndRestartSession(theme),
                                   style: TextButton.styleFrom(
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 8),
+                                        horizontal: 8, vertical: 8),
                                     minimumSize: Size.zero,
                                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                   ),
@@ -3798,12 +3685,12 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     style: TextStyle(
                                       color: theme.textPrimary.withValues(alpha: 0.55),
                                       fontWeight: FontWeight.w600,
-                                      fontSize: 12,
-                                      letterSpacing: 1.2,
+                                      fontSize: 11,
+                                      letterSpacing: 0.9,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
                                 ElevatedButton.icon(
                                   onPressed: (_gameState == GameState.successTransition ||
                                           _gameState == GameState.errorTransition)
@@ -3820,8 +3707,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     side: BorderSide(
                                         color: theme.accentColor.withValues(alpha: 0.45)),
                                     elevation: 0,
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                     padding: const EdgeInsets.symmetric(
-                                        horizontal: 14, vertical: 10),
+                                        horizontal: 10, vertical: 8),
                                     shape: RoundedRectangleBorder(
                                         borderRadius: BorderRadius.circular(12)),
                                   ),
@@ -3829,14 +3718,14 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     _gameState == GameState.paused
                                         ? Icons.play_arrow_rounded
                                         : Icons.pause_rounded,
-                                    size: 18,
+                                    size: 16,
                                   ),
                                   label: Text(
                                     _gameState == GameState.paused ? 'RESUME' : 'PAUSE',
                                     style: const TextStyle(
                                         fontWeight: FontWeight.bold,
-                                        fontSize: 12,
-                                        letterSpacing: 1.0),
+                                        fontSize: 10.5,
+                                        letterSpacing: 0.7),
                                   ),
                                 ),
                               ] else ...[
@@ -3969,13 +3858,13 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         borderRadius: 18.0,
       ),
       SpotlightStep(
-        targetKey: _livesSpotlightKey,
-        badge: 'STEP 2 OF 3 • SECOND-CHANCE HEARTS',
-        title: 'Your Mistake Shield (❤️)',
+        targetKey: _watchAgainSpotlightKey,
+        badge: 'STEP 2 OF 3 • WATCH AGAIN',
+        title: 'Forgot the Pattern?',
         description:
-            'Wrong tap? No stress — each Heart lets you retry that exact move without losing your streak!',
-        icon: Icons.favorite_rounded,
-        accentColor: const Color(0xFFF43F5E),
+            'Tap WATCH AGAIN once every level to replay the sequence safely without losing your streak!',
+        icon: Icons.replay_rounded,
+        accentColor: const Color(0xFF38BDF8),
         borderRadius: 14.0,
       ),
       SpotlightStep(

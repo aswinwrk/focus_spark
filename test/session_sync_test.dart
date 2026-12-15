@@ -340,7 +340,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     });
 
-    testWidgets('Second-Chance Heart lets player retry wrong move without losing streak and shows Hint coach tip',
+    testWidgets('WATCH AGAIN replays pattern without losing streak and wrong tap triggers clean replay',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({
         StorageService.keyHasActiveGame: true,
@@ -366,18 +366,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 6600));
       expect(find.text('🔄 Tap the pattern in REVERSE order!'), findsOneWidget);
 
-      // Verify Reverse Mode Hint button glows immediately with high-contrast Neon Cyan
+      // Verify Lives HUD is gone and WATCH AGAIN is visible alongside Neon Cyan HINT (FREE)
+      expect(find.text('LIVES'), findsNothing);
+      expect(find.text('WATCH AGAIN'), findsOneWidget);
       final reverseHintText = tester.widget<Text>(find.text('HINT (FREE)'));
       expect(reverseHintText.style?.color, const Color(0xFF22D3EE));
-      final reverseHintGlow = tester.widget<Container>(
-        find.ancestor(of: find.text('HINT (FREE)'), matching: find.byType(Container)).first,
-      );
-      expect((reverseHintGlow.decoration as BoxDecoration?)?.boxShadow, isNotEmpty);
-
-      // Level 5 Reverse starts with 2 filled Heart icons in LIVES HUD
-      expect(find.text('LIVES'), findsOneWidget);
-      expect(find.byIcon(Icons.favorite_rounded), findsNWidgets(2));
-      expect(find.byIcon(Icons.favorite_border_rounded), findsNothing);
 
       Finder tileFinder(String label) => find.descendant(
             of: find.byType(GridView),
@@ -388,58 +381,27 @@ void main() {
       await tester.tap(tileFinder('5'));
       await tester.pump(const Duration(milliseconds: 160));
 
-      // Tap WRONG 2nd tile ('1', index 0 — expected is '4', index 3)
-      await tester.tap(tileFinder('1'));
-      await tester.pump(const Duration(milliseconds: 420));
-
-      // Shield Heart absorbs the mistake:
-      // 1 filled heart + 1 empty heart, streak stays 4, Hint Coach Tip appears, NO full error replay
-      expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.favorite_border_rounded), findsOneWidget);
-      expect(find.text('4'), findsWidgets); // Streak remains 4
-      expect(find.text('🔄 REPLAYING PATTERN...'), findsNothing);
-      expect(find.text('Stuck? Tap HINT (FREE) below to reveal!'), findsOneWidget);
-      expect(find.text('1 ❤️ LEFT, TRY AGAIN'), findsOneWidget);
-
-      // While retry popup is active, tapping any tile is locked/ignored (2nd heart preserved)
-      await tester.tap(tileFinder('1'));
+      // Tap WATCH AGAIN: preserves streak 4, skips 2.2s Reverse banner, replays sequence cleanly
+      await tester.tap(find.text('WATCH AGAIN'));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
+      expect(find.text('🔄 Watch pattern... Tap in REVERSE order!'), findsOneWidget);
+      expect(find.text('4'), findsWidgets); // Streak preserved
 
-      // Verify retry banner stays readable past 1.6s (1900ms total duration)
-      await tester.pump(const Duration(milliseconds: 1100));
-      expect(find.text('1 ❤️ LEFT, TRY AGAIN'), findsOneWidget);
+      // Wait for 5-tile replay (300ms + 5 * 810ms = ~4350ms)
+      await tester.pump(const Duration(milliseconds: 4500));
+      expect(find.text('🔄 Tap the pattern in REVERSE order!'), findsOneWidget);
 
-      // Player taps HINT (FREE): Coach Tip hides, Hint tip marks seen, button updates to HINT (+AD)
+      // Free replay is now spent: button switches to WATCH (+AD) for rewarded ad replays
+      expect(find.text('WATCH (+AD)'), findsOneWidget);
+      expect(find.text('WATCH AGAIN'), findsNothing);
+
+      // Tap HINT (FREE) cleanly reveals tile & switches to HINT (+AD)
       await tester.tap(find.text('HINT (FREE)'));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('Stuck? Tap HINT (FREE) below to reveal!'), findsNothing);
       expect(find.text('HINT (+AD)'), findsOneWidget);
 
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getBool(StorageService.keySeenHintTip), true);
-
-      // Wait for 1800ms retry pause to finish, then tap right tile ('4', index 3) -> succeeds!
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.tap(tileFinder('4'));
-      await tester.pump(const Duration(milliseconds: 160));
-
-      // Miss to exhaust the 2nd heart, wait past 1800ms retry pause, then miss again for full replay
-      await tester.tap(tileFinder('1')); // consumes 2nd heart (0 left)
-      await tester.pump(const Duration(milliseconds: 420));
-      expect(find.byIcon(Icons.favorite_rounded), findsNothing);
-      expect(find.byIcon(Icons.favorite_border_rounded), findsNWidgets(2));
-      expect(find.text('0 ❤️ LEFT, CAREFUL'), findsOneWidget);
-      expect(find.text('🔄 REPLAYING PATTERN...'), findsNothing);
-
-      // Tapping while 0-heart popup is shown is also blocked
-      await tester.tap(tileFinder('1'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('🔄 REPLAYING PATTERN...'), findsNothing);
-
-      // Once 1800ms pause ends, tapping wrong tile triggers full error transition
-      await tester.pump(const Duration(milliseconds: 1500));
-      await tester.tap(tileFinder('1'));
+      // Wrong tile tap triggers clean immediate error transition without retry pause
+      await tester.tap(tileFinder('1')); // wrong (expected is '5', index 4)
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('🔄 REPLAYING PATTERN...'), findsOneWidget);
 
@@ -448,7 +410,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1300));
     });
 
-    testWidgets('Spotlight onboarding highlights Grid, Lives, and Free Hint on first New Session and replays from How to Play',
+    testWidgets('Spotlight onboarding highlights Grid, Watch Again, and Free Hint on first New Session and replays from How to Play',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2160);
       tester.view.devicePixelRatio = 3.0; // Compact 360 x 720 phone
@@ -482,9 +444,10 @@ void main() {
       await tester.tap(find.text('NEXT'));
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Step 2: Second-Chance Hearts (Lives HUD)
-      expect(find.text('STEP 2 OF 3 • SECOND-CHANCE HEARTS'), findsOneWidget);
-      expect(find.text('Your Mistake Shield (❤️)'), findsOneWidget);
+      // Step 2: Watch Again button
+      expect(find.text('STEP 2 OF 3 • WATCH AGAIN'), findsOneWidget);
+      expect(find.text('Forgot the Pattern?'), findsOneWidget);
+      expect(find.text('WATCH AGAIN'), findsOneWidget);
 
       await tester.tap(find.text('NEXT'));
       await tester.pump(const Duration(milliseconds: 100));
