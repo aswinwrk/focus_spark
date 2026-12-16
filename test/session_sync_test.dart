@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:focus_spark/main.dart';
 import 'package:focus_spark/services/storage_service.dart';
+import 'package:focus_spark/ui/components/spotlight_onboarding_overlay.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -403,7 +404,7 @@ void main() {
       // Wrong tile tap triggers clean immediate error transition without retry pause
       await tester.tap(tileFinder('1')); // wrong (expected is '5', index 4)
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('🔄 REPLAYING PATTERN...'), findsOneWidget);
+      expect(find.text('TRY AGAIN! 🔄'), findsOneWidget);
 
       // Go home cleanly and flush the 1200ms error replay delay
       await tester.tap(find.byIcon(Icons.home_outlined));
@@ -443,20 +444,50 @@ void main() {
 
       await tester.tap(find.text('NEXT'));
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
 
-      // Step 2: Watch Again button
+      // Step 2: Watch Again button — verify cutout tightly highlights ONLY WATCH AGAIN
       expect(find.text('STEP 2 OF 3 • WATCH AGAIN'), findsOneWidget);
       expect(find.text('Forgot the Pattern?'), findsOneWidget);
       expect(find.text('WATCH AGAIN'), findsOneWidget);
 
+      final step2Cutout = (tester
+              .widget<CustomPaint>(find.byKey(const ValueKey('spotlight_cutout_paint')))
+              .painter! as SpotlightCutoutPainter)
+          .targetRect!;
+      final watchBtnRect = tester.getRect(
+        find.ancestor(
+          of: find.text('WATCH AGAIN'),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        ).first,
+      );
+      final hintBtnRect = tester.getRect(
+        find.ancestor(
+          of: find.text('HINT (FREE)'),
+          matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+        ).first,
+      );
+      final restartBtnRect = tester.getRect(find.text('RESTART'));
+      expect(step2Cutout.overlaps(watchBtnRect), true);
+      expect(step2Cutout.overlaps(hintBtnRect), false);
+      expect(step2Cutout.overlaps(restartBtnRect), false);
+
       await tester.tap(find.text('NEXT'));
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
 
-      // Step 3: Free Helper (Hint button)
+      // Step 3: Free Helper (Hint button) — verify cutout tightly highlights ONLY HINT (FREE)
       expect(find.text('STEP 3 OF 3 • FREE HELPER'), findsOneWidget);
       expect(find.text('Free Hint Every Level'), findsOneWidget);
       expect(find.text('HINT (FREE)'), findsOneWidget);
       expect(find.text('START PLAYING!'), findsOneWidget);
+
+      final step3Cutout = (tester
+              .widget<CustomPaint>(find.byKey(const ValueKey('spotlight_cutout_paint')))
+              .painter! as SpotlightCutoutPainter)
+          .targetRect!;
+      expect(step3Cutout.overlaps(hintBtnRect), true);
+      expect(step3Cutout.overlaps(watchBtnRect), false);
 
       await tester.tap(find.text('START PLAYING!'));
       await tester.pump(const Duration(milliseconds: 100));

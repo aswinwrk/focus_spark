@@ -11,6 +11,7 @@ class SpotlightStep {
   final IconData icon;
   final Color accentColor;
   final double borderRadius;
+  final EdgeInsets highlightPadding;
 
   const SpotlightStep({
     required this.targetKey,
@@ -20,6 +21,7 @@ class SpotlightStep {
     required this.icon,
     required this.accentColor,
     this.borderRadius = 16.0,
+    this.highlightPadding = const EdgeInsets.all(4.0),
   });
 }
 
@@ -84,9 +86,12 @@ class _SpotlightOnboardingOverlayState
         overlayObj.hasSize &&
         targetObj is RenderBox &&
         targetObj.hasSize) {
-      final topLeft =
-          overlayObj.globalToLocal(targetObj.localToGlobal(Offset.zero));
-      final rect = (topLeft & targetObj.size).inflate(8.0);
+      // Transform the full target rect (not just topLeft) so widgets inside FittedBox/Transform.scale
+      // match their true on-screen bounds on every phone resolution without spilling onto neighbors.
+      final Matrix4 transform = targetObj.getTransformTo(overlayObj);
+      final Rect localBounds = Offset.zero & targetObj.size;
+      final Rect transformedRect = MatrixUtils.transformRect(transform, localBounds);
+      final Rect rect = step.highlightPadding.inflateRect(transformedRect);
       if (_measuredRect != rect || _lastMeasuredStep != widget.currentStepIndex) {
         setState(() {
           _measuredRect = rect;
@@ -191,7 +196,8 @@ class _SpotlightOnboardingOverlayState
                 Positioned.fill(
                   child: IgnorePointer(
                     child: CustomPaint(
-                      painter: _SpotlightCutoutPainter(
+                      key: const ValueKey('spotlight_cutout_paint'),
+                      painter: SpotlightCutoutPainter(
                         targetRect: targetRect,
                         borderRadius: step.borderRadius,
                         glowColor: step.accentColor,
@@ -356,12 +362,12 @@ class _SpotlightOnboardingOverlayState
   }
 }
 
-class _SpotlightCutoutPainter extends CustomPainter {
+class SpotlightCutoutPainter extends CustomPainter {
   final Rect? targetRect;
   final double borderRadius;
   final Color glowColor;
 
-  _SpotlightCutoutPainter({
+  SpotlightCutoutPainter({
     required this.targetRect,
     required this.borderRadius,
     required this.glowColor,
@@ -407,7 +413,7 @@ class _SpotlightCutoutPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _SpotlightCutoutPainter oldDelegate) {
+  bool shouldRepaint(covariant SpotlightCutoutPainter oldDelegate) {
     return oldDelegate.targetRect != targetRect ||
         oldDelegate.borderRadius != borderRadius ||
         oldDelegate.glowColor != glowColor;

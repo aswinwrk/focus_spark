@@ -717,7 +717,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   String _getFailurePraiseText() {
-    return '🔄 REPLAYING PATTERN...';
+    return 'TRY AGAIN! 🔄';
   }
 
   Future<void> _toggleMusic() async {
@@ -1869,7 +1869,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       case GameState.successTransition:
         return isReverse ? '✦ Reverse Inversion Mastered! Advancing...' : '✦ Excellent focus! Advancing...';
       case GameState.errorTransition:
-        return 'Focus shifted. Replaying the pattern...';
+        return 'Focus shifted. Try again!';
     }
   }
 
@@ -3521,7 +3521,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                             children: [
                               if (isGameActive) ...[
                                 AnimatedBuilder(
-                                  key: _hintSpotlightKey,
                                   animation: _tutorialHandController,
                                   builder: (context, child) {
                                     final bool hasFreeHintReady =
@@ -3560,6 +3559,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     );
                                   },
                                   child: ElevatedButton.icon(
+                                    key: _hintSpotlightKey,
                                     onPressed: (_gameState != GameState.playerInput || _isAdActive)
                                         ? null
                                         : () => _onHintPressed(theme),
@@ -3615,7 +3615,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
+                                const SizedBox(width: 8),
                                 ElevatedButton.icon(
                                   key: _watchAgainSpotlightKey,
                                   onPressed: (_gameState != GameState.playerInput || _isAdActive)
@@ -3668,7 +3668,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
+                                const SizedBox(width: 8),
                                 TextButton(
                                   onPressed: (_gameState == GameState.successTransition ||
                                           _gameState == GameState.errorTransition)
@@ -3856,6 +3856,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         icon: Icons.grid_view_rounded,
         accentColor: theme.tileActiveGlow,
         borderRadius: 18.0,
+        highlightPadding: const EdgeInsets.all(6.0),
       ),
       SpotlightStep(
         targetKey: _watchAgainSpotlightKey,
@@ -3866,6 +3867,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         icon: Icons.replay_rounded,
         accentColor: const Color(0xFF38BDF8),
         borderRadius: 14.0,
+        highlightPadding: const EdgeInsets.symmetric(horizontal: 2.0, vertical: 3.0),
       ),
       SpotlightStep(
         targetKey: _hintSpotlightKey,
@@ -3876,6 +3878,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         icon: Icons.lightbulb_rounded,
         accentColor: freeHintColor,
         borderRadius: 14.0,
+        highlightPadding: const EdgeInsets.symmetric(horizontal: 2.0, vertical: 3.0),
       ),
     ];
 
