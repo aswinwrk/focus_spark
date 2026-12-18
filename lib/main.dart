@@ -19,6 +19,7 @@ import 'utils/particle_manager.dart';
 import 'ui/components/animated_gradient_bg.dart';
 import 'ui/components/shake_widget.dart';
 import 'ui/components/hint_tile_pulse.dart';
+import 'ui/components/neon_glow_pulse.dart';
 import 'ui/components/spotlight_onboarding_overlay.dart';
 import 'ui/screens/company_splash_screen.dart';
 import 'ui/screens/fullscreen_splash_screen.dart';
@@ -324,7 +325,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         state == AppLifecycleState.hidden) {
       AudioService.instance.stopAmbientMusic();
       _cancelInputTimer();
-      if (_gameState == GameState.playerInput || _gameState == GameState.playback) {
+      if ((_gameState == GameState.playerInput || _gameState == GameState.playback) &&
+          !_isSpotlightOnboardingActive) {
         _playbackSessionId++;
         setState(() {
           _gameState = GameState.paused;
@@ -721,7 +723,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   Future<void> _toggleMusic() async {
-    HapticFeedback.selectionClick();
     setState(() {
       _isMusicMuted = !_isMusicMuted;
     });
@@ -734,7 +735,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   void _toggleSfx() async {
-    _triggerHaptic(HapticType.light);
     setState(() {
       _isSfxMuted = !_isSfxMuted;
     });
@@ -742,12 +742,12 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   void _toggleHaptics() async {
-    if (_isHapticsMuted) {
-      HapticFeedback.lightImpact();
-    }
     setState(() {
       _isHapticsMuted = !_isHapticsMuted;
     });
+    if (!_isHapticsMuted) {
+      _triggerHaptic(HapticType.light);
+    }
     await _storageService?.setHapticsMuted(_isHapticsMuted);
   }
 
@@ -2603,7 +2603,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     return Container(
       constraints: const BoxConstraints(maxWidth: 380),
       margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
       decoration: BoxDecoration(
         color: theme.panelBg.withValues(alpha: 0.95),
         borderRadius: BorderRadius.circular(20),
@@ -2647,7 +2647,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 5),
 
           // Main Step Title
           Text(
@@ -2660,7 +2660,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
             ),
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
 
           // Description Text
           Text(
@@ -2669,37 +2669,79 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               fontSize: 11.5,
               fontWeight: FontWeight.w500,
               color: theme.textPrimary.withValues(alpha: 0.85),
-              height: 1.35,
+              height: 1.3,
             ),
             textAlign: TextAlign.center,
           ),
 
           // Interactive Action Button (when waiting for tap)
           if (_isTutorialWaitingForTap) ...[
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _startTutorialPlayback,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: accentColor,
-                  foregroundColor: Colors.black87,
-                  elevation: 6,
-                  padding: const EdgeInsets.symmetric(vertical: 11),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+            const SizedBox(height: 9),
+            AnimatedBuilder(
+              animation: _tutorialHandController,
+              builder: (context, child) {
+                final double smoothPulse =
+                    Curves.easeInOut.transform(_tutorialHandController.value);
+                return Transform.scale(
+                  scale: 1.0 + (smoothPulse * 0.025),
+                  child: NeonGlowPulse(
+                    glowKey: const ValueKey('tutorial_watch_sequence_glow'),
+                    glowColor: accentColor,
+                    borderRadius: 14,
+                    width: double.infinity,
+                    animation: _tutorialHandController,
+                    builder: (context, _) => ElevatedButton(
+                      onPressed: _startTutorialPlayback,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accentColor,
+                        foregroundColor: Colors.black87,
+                        elevation: 6 + (smoothPulse * 4),
+                        shadowColor: accentColor.withValues(alpha: 0.8),
+                        side: BorderSide(
+                          color: Colors.white.withValues(
+                            alpha: 0.35 + (smoothPulse * 0.55),
+                          ),
+                          width: 1.5,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.play_arrow_rounded, size: 18),
+                            const SizedBox(width: 6),
+                            Text(
+                              'TAP TO WATCH SEQUENCE ⚡',
+                              style: GoogleFonts.exo2(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.0,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Transform.translate(
+                              offset: Offset(0, -1.5 + (smoothPulse * 3.0)),
+                              child: const Icon(
+                                Icons.touch_app_rounded,
+                                size: 17,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: Text(
-                  'TAP TO WATCH SEQUENCE ⚡',
-                  style: GoogleFonts.exo2(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.0,
-                  ),
-                ),
-              ),
+                );
+              },
             ),
             const SizedBox(height: 4),
             TextButton(
@@ -2734,19 +2776,18 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       return _buildReverseModeAnnouncementOverlay(theme);
     }
 
+    if (_gameState != GameState.paused) {
+      return const SizedBox.shrink();
+    }
+
     return Positioned.fill(
-      child: AnimatedOpacity(
-        opacity: _gameState == GameState.paused ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 300),
-        child: IgnorePointer(
-          ignoring: _gameState != GameState.paused,
-          child: GestureDetector(
-            onTap: _togglePause,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(20),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: Container(
+      child: GestureDetector(
+        onTap: _togglePause,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            child: Container(
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.65),
                     borderRadius: BorderRadius.circular(20),
@@ -2762,10 +2803,14 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                       ),
                     ],
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   child: Center(
-                    child: SingleChildScrollView(
-                      child: Column(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: SizedBox(
+                          width: math.max(235.0, constraints.maxWidth),
+                          child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -2834,16 +2879,23 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                 color: theme.panelBorder.withValues(alpha: 0.4),
                               ),
                             ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceAround,
-                              children: [
-                                _buildHUDItem('LEVEL', 'LVL $_level', theme,
-                                    valueColor: theme.accentColor, fontSize: 11.0),
-                                Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
-                                _buildHUDItem('STREAK', '$_currentStreak 🔥', theme, fontSize: 11.0),
-                                Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
-                                _buildHUDItem('BEST', 'LVL $_highScore', theme, fontSize: 11.0),
-                              ],
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                                children: [
+                                  _buildHUDItem('LEVEL', 'LVL $_level', theme,
+                                      valueColor: theme.accentColor, fontSize: 11.0),
+                                  const SizedBox(width: 8),
+                                  Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
+                                  const SizedBox(width: 8),
+                                  _buildHUDItem('STREAK', '$_currentStreak 🔥', theme, fontSize: 11.0),
+                                  const SizedBox(width: 8),
+                                  Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
+                                  const SizedBox(width: 8),
+                                  _buildHUDItem('BEST', 'LVL $_highScore', theme, fontSize: 11.0),
+                                ],
+                              ),
                             ),
                           ),
 
@@ -2882,33 +2934,40 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                           const SizedBox(height: 10),
 
                           // Quick Audio Settings Bar
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              _buildPauseQuickToggle(
-                                icon: _isMusicMuted ? Icons.music_off_rounded : Icons.music_note_rounded,
-                                label: 'MUSIC',
-                                isActive: !_isMusicMuted,
-                                onTap: _toggleMusic,
-                                theme: theme,
-                              ),
-                              _buildPauseQuickToggle(
-                                icon: _isSfxMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                                label: 'SFX',
-                                isActive: !_isSfxMuted,
-                                onTap: _toggleSfx,
-                                theme: theme,
-                              ),
-                              _buildPauseQuickToggle(
-                                icon: _isHapticsMuted ? Icons.vibration_rounded : Icons.vibration_rounded,
-                                label: 'HAPTICS',
-                                isActive: !_isHapticsMuted,
-                                onTap: _toggleHaptics,
-                                theme: theme,
-                              ),
-                            ],
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildPauseQuickToggle(
+                                  icon: _isMusicMuted ? Icons.music_off_rounded : Icons.music_note_rounded,
+                                  label: 'MUSIC',
+                                  isActive: !_isMusicMuted,
+                                  onTap: _toggleMusic,
+                                  theme: theme,
+                                ),
+                                const SizedBox(width: 8),
+                                _buildPauseQuickToggle(
+                                  icon: _isSfxMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                                  label: 'SFX',
+                                  isActive: !_isSfxMuted,
+                                  onTap: _toggleSfx,
+                                  theme: theme,
+                                ),
+                                const SizedBox(width: 8),
+                                _buildPauseQuickToggle(
+                                  icon: _isHapticsMuted ? Icons.vibration_rounded : Icons.vibration_rounded,
+                                  label: 'HAPTICS',
+                                  isActive: !_isHapticsMuted,
+                                  onTap: _toggleHaptics,
+                                  theme: theme,
+                                ),
+                              ],
+                            ),
                           ),
                         ],
+                      ),
+                        ),
                       ),
                     ),
                   ),
@@ -2916,8 +2975,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               ),
             ),
           ),
-        ),
-      ),
     );
   }
 
@@ -3325,7 +3382,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                         52.0 + // HUD
                         (isReverseBannerVisible ? 54.0 : 0.0) +
                         (isTimerVisible ? 42.0 : 0.0) +
-                        (isTutorialCardVisible ? 156.0 : 96.0) + // progress + status/tip + bottom controls
+                        (isTutorialCardVisible ? 186.0 : 96.0) + // progress + tutorial card (button + skip) or status/tip + bottom controls
                         (isTutorialCardVisible ? 12.0 : (isCompactHeight ? 12.0 : 20.0)) +
                         16.0; // scrollview vertical padding
                     final double maxGridFromHeight =
@@ -3812,7 +3869,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _buildBannerAdSpace(theme),
       ],
     ),
-              if (_isSpotlightOnboardingActive)
+              if (_isSpotlightOnboardingActive && _gameState != GameState.paused)
                 _buildSpotlightOnboardingOverlay(theme, freeHintColor),
             ],
           ),
@@ -4458,7 +4515,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           }
           HapticFeedback.selectionClick();
           // Pause game safely if viewing leaderboard during active gameplay
-          if (_gameState == GameState.playerInput || _gameState == GameState.playback) {
+          if ((_gameState == GameState.playerInput || _gameState == GameState.playback) &&
+              !_isSpotlightOnboardingActive) {
             _cancelInputTimer();
             _playbackSessionId++;
             setState(() {
@@ -4514,10 +4572,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     return Tooltip(
       message: tooltip,
       child: GestureDetector(
-        onTap: () {
-          onTap();
-          HapticFeedback.selectionClick();
-        },
+        onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.all(8),

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/game_theme.dart';
+import 'neon_glow_pulse.dart';
 
 class SpotlightStep {
   final GlobalKey targetKey;
@@ -326,28 +327,40 @@ class _SpotlightOnboardingOverlayState
                         ),
                       ),
                     ),
-                    ElevatedButton(
-                      onPressed: widget.onNext,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: step.accentColor,
-                        foregroundColor: Colors.black,
-                        elevation: 0,
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 9,
+                    NeonGlowPulse(
+                      glowKey: const ValueKey('spotlight_next_glow'),
+                      glowColor: step.accentColor,
+                      borderRadius: 12,
+                      builder: (context, smoothPulse) => ElevatedButton(
+                        onPressed: widget.onNext,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: step.accentColor,
+                          foregroundColor: Colors.black,
+                          elevation: 4 + (smoothPulse * 4),
+                          shadowColor: step.accentColor.withValues(alpha: 0.8),
+                          side: BorderSide(
+                            color: Colors.white.withValues(
+                              alpha: 0.35 + (smoothPulse * 0.55),
+                            ),
+                            width: 1.4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 9,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                         ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: Text(
-                        isLast ? 'START PLAYING!' : 'NEXT',
-                        style: GoogleFonts.exo2(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1.0,
+                        child: Text(
+                          isLast ? 'START PLAYING!' : 'NEXT',
+                          style: GoogleFonts.exo2(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.0,
+                          ),
                         ),
                       ),
                     ),

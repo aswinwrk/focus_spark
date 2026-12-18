@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -442,6 +443,32 @@ void main() {
       expect(find.text('SKIP'), findsOneWidget);
       expect(find.text('NEXT'), findsOneWidget);
 
+      final spotlightSkipGlow = find.byKey(const ValueKey('spotlight_skip_glow'));
+      final spotlightNextGlow = find.byKey(const ValueKey('spotlight_next_glow'));
+      expect(spotlightSkipGlow, findsNothing);
+      expect(spotlightNextGlow, findsOneWidget);
+      expect(
+        find.descendant(
+          of: spotlightNextGlow,
+          matching: find.byIcon(Icons.touch_app_rounded),
+        ),
+        findsNothing,
+      );
+      final double nextBlur0 = (tester
+              .widget<Container>(spotlightNextGlow)
+              .decoration! as BoxDecoration)
+          .boxShadow!
+          .first
+          .blurRadius;
+      await tester.pump(const Duration(milliseconds: 450));
+      final double nextBlurMid = (tester
+              .widget<Container>(spotlightNextGlow)
+              .decoration! as BoxDecoration)
+          .boxShadow!
+          .first
+          .blurRadius;
+      expect(nextBlurMid, isNot(equals(nextBlur0)));
+
       await tester.tap(find.text('NEXT'));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump();
@@ -481,6 +508,7 @@ void main() {
       expect(find.text('Free Hint Every Level'), findsOneWidget);
       expect(find.text('HINT (FREE)'), findsOneWidget);
       expect(find.text('START PLAYING!'), findsOneWidget);
+      expect(find.byKey(const ValueKey('spotlight_next_glow')), findsOneWidget);
 
       final step3Cutout = (tester
               .widget<CustomPaint>(find.byKey(const ValueKey('spotlight_cutout_paint')))
@@ -505,6 +533,8 @@ void main() {
       await tester.tap(find.byIcon(Icons.help_outline_rounded));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('SPOTLIGHT TOUR'), findsOneWidget);
+      expect(find.byKey(const ValueKey('tutorial_modal_spotlight_glow')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tutorial_modal_gotit_glow')), findsOneWidget);
 
       await tester.tap(find.text('SPOTLIGHT TOUR'));
       await tester.pump(const Duration(milliseconds: 700));
@@ -515,6 +545,185 @@ void main() {
       await tester.tap(find.text('SKIP'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('STEP 1 OF 3 • PATTERN MEMORY'), findsNothing);
+
+      // Clean up pending timers by going home
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets('Minimizing during Spotlight Onboarding does not freeze RESUME SESSION behind overlay',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('NEW SESSION'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump();
+      expect(find.text('STEP 1 OF 3 • PATTERN MEMORY'), findsOneWidget);
+
+      // Simulate user minimizing to another app and returning during Spotlight Onboarding
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(milliseconds: 200));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 200));
+
+      // Pause overlay must NOT trap underneath Spotlight; Spotlight Step 1 stays interactive
+      expect(find.text('SESSION PAUSED'), findsNothing);
+      expect(find.text('STEP 1 OF 3 • PATTERN MEMORY'), findsOneWidget);
+
+      await tester.tap(find.text('NEXT'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(find.text('STEP 2 OF 3 • WATCH AGAIN'), findsOneWidget);
+
+      await tester.tap(find.text('SKIP'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('STEP 2 OF 3 • WATCH AGAIN'), findsNothing);
+
+      // Now during active gameplay, minimizing pauses cleanly and RESUME SESSION works
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(milliseconds: 350));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+
+      await tester.tap(find.text('RESUME SESSION'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('SESSION PAUSED'), findsNothing);
+
+      // Clean up pending timers by going home
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets('Level 2 tutorial TAP TO WATCH SEQUENCE button pulses with neon glow and starts playback',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 2,
+        StorageService.keyCurrentStreak: 1,
+        StorageService.keyCurrentSequence: '0,1',
+        StorageService.keyHighScore: 1,
+        StorageService.keySeenTutorial: false,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 2)'));
+      await tester.pump(const Duration(milliseconds: 700));
+
+      expect(find.text('GROWING SEQUENCE'), findsOneWidget);
+      expect(find.text('TAP TO WATCH SEQUENCE ⚡'), findsOneWidget);
+
+      final glowFinder = find.byKey(const ValueKey('tutorial_watch_sequence_glow'));
+      final skipGlowFinder = find.byKey(const ValueKey('tutorial_skip_glow'));
+      expect(glowFinder, findsOneWidget);
+      expect(skipGlowFinder, findsNothing);
+      expect(find.text('SKIP TUTORIAL'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: glowFinder,
+          matching: find.byIcon(Icons.touch_app_rounded),
+        ),
+        findsOneWidget,
+      );
+
+      double glowBlur() {
+        final box = tester.widget<Container>(glowFinder).decoration! as BoxDecoration;
+        return box.boxShadow!.first.blurRadius;
+      }
+
+      final blurStart = glowBlur();
+      await tester.pump(const Duration(milliseconds: 450));
+      final blurMid = glowBlur();
+      expect(blurMid, isNot(equals(blurStart)));
+
+      await tester.tap(find.text('TAP TO WATCH SEQUENCE ⚡'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('TAP TO WATCH SEQUENCE ⚡'), findsNothing);
+      expect(find.text('OBSERVE THE SPARK'), findsOneWidget);
+
+      // Clean up pending timers by going home
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets('Pause panel HAPTICS toggle vibrates only when turned ON while SFX and MUSIC do not vibrate',
+        (WidgetTester tester) async {
+      const audioChannel = MethodChannel('com.focusspark.focus_spark/audio');
+      final List<String> audioMethods = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(audioChannel, (MethodCall call) async {
+        audioMethods.add(call.method);
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(audioChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 3,
+        StorageService.keyCurrentStreak: 2,
+        StorageService.keyCurrentSequence: '0,1,2',
+        StorageService.keyHighScore: 2,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: false,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: false,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 3)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      // Wait past 3-tile playback
+      await tester.pump(const Duration(milliseconds: 3000));
+
+      await tester.tap(find.text('PAUSE'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+
+      audioMethods.clear();
+
+      // Tapping SFX or MUSIC does not trigger vibration
+      await tester.tap(find.text('SFX'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(audioMethods.where((m) => m == 'vibrate'), isEmpty);
+
+      await tester.tap(find.text('MUSIC'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(audioMethods.where((m) => m == 'vibrate'), isEmpty);
+
+      // Tapping HAPTICS OFF does not vibrate
+      await tester.tap(find.text('HAPTICS'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(audioMethods.where((m) => m == 'vibrate'), isEmpty);
+
+      // Tapping HAPTICS ON vibrates once to confirm haptics enabled
+      await tester.tap(find.text('HAPTICS'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(audioMethods.where((m) => m == 'vibrate').length, 1);
 
       // Clean up pending timers by going home
       await tester.tap(find.byIcon(Icons.home_outlined));
