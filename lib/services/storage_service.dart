@@ -18,6 +18,8 @@ class StorageService {
   static const String keyCurrentStreak = 'brain_reboot_current_streak';
   static const String keyCurrentSequence = 'brain_reboot_current_sequence';
   static const String keyLastUserId = 'brain_reboot_last_play_games_user_id';
+  static const String keyInterstitialFreeUntilMs =
+      'brain_reboot_interstitial_free_until_ms';
 
   // Legacy Fallback Keys
   static const String legacyHighScore = 'focus_spark_high_score';
@@ -119,6 +121,14 @@ class StorageService {
 
   Future<bool> setThemeIndex(int index) {
     return _prefs.setInt(keyThemeIndex, index);
+  }
+
+  int getInterstitialFreeUntilMs() {
+    return _prefs.getInt(keyInterstitialFreeUntilMs) ?? 0;
+  }
+
+  Future<bool> setInterstitialFreeUntilMs(int epochMs) {
+    return _prefs.setInt(keyInterstitialFreeUntilMs, epochMs);
   }
 
   bool hasSeenTutorial() {

@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:focus_spark/main.dart';
+import 'package:focus_spark/services/ad_service.dart';
 import 'package:focus_spark/services/storage_service.dart';
 import 'package:focus_spark/ui/components/spotlight_onboarding_overlay.dart';
 
@@ -703,6 +705,8 @@ void main() {
       await tester.tap(find.text('PAUSE'));
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('SESSION PAUSED'), findsOneWidget);
+      // Hidden below Level 11 since no break ads appear on Levels 1-10
+      expect(find.byKey(const ValueKey('watch_break_ad_free_btn')), findsNothing);
 
       audioMethods.clear();
 
@@ -726,6 +730,269 @@ void main() {
       expect(audioMethods.where((m) => m == 'vibrate').length, 1);
 
       // Clean up pending timers by going home
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets('20m Break Ad-Free button activates after rewarded ad, persists countdown, and pauses interstitials',
+        (WidgetTester tester) async {
+      AdService.instance.resetInterstitialTrackingForTest();
+      addTearDown(AdService.instance.resetInterstitialTrackingForTest);
+
+      int adRequests = 0;
+      AdService.instance.debugShowRewardedAdOverride = ({
+        required Function(RewardItem reward) onUserEarnedReward,
+        VoidCallback? onDismissed,
+      }) async {
+        adRequests++;
+        await onUserEarnedReward(RewardItem(1, 'break_ad_free'));
+        onDismissed?.call();
+        return true;
+      };
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 12,
+        StorageService.keyCurrentStreak: 11,
+        StorageService.keyCurrentSequence: '0,1,2,3,4,5,6,7',
+        StorageService.keyHighScore: 11,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Home screen and active gameplay do NOT show 20 MIN AD-FREE button
+      expect(find.byKey(const ValueKey('watch_break_ad_free_btn')), findsNothing);
+
+      // Continue to Level 12 and open Pause panel
+      await tester.tap(find.text('CONTINUE (LVL 12)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 6800));
+      expect(find.byKey(const ValueKey('watch_break_ad_free_btn')), findsNothing);
+
+      await tester.tap(find.text('PAUSE'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+      expect(find.byKey(const ValueKey('watch_break_ad_free_btn')), findsOneWidget);
+      expect(find.text('20 MIN AD-FREE'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('watch_break_ad_free_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(adRequests, 1);
+      expect(find.byKey(const ValueKey('break_ad_free_active_badge')), findsOneWidget);
+      expect(find.textContaining('AD-FREE •'), findsOneWidget);
+      expect(find.text('No popup ads or bottom ads'), findsOneWidget);
+      expect(find.text('20 MIN AD-FREE! No popup ads or bottom ads.'), findsOneWidget);
+      expect(AdService.instance.shouldDisplayInterstitialOnLevelComplete(12), false);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        (prefs.getInt(StorageService.keyInterstitialFreeUntilMs) ?? 0) >
+            DateTime.now().millisecondsSinceEpoch,
+        true,
+      );
+
+      // Tapping active badge does not re-trigger another ad
+      await tester.tap(find.byKey(const ValueKey('break_ad_free_active_badge')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(adRequests, 1);
+
+      // Let SnackBar finish entrance, 2s display, and exit animation cleanly
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 2200));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('20 MIN AD-FREE! No popup ads or bottom ads.'), findsNothing);
+
+      // Clean up pending timers by going home
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets('Spotify-style TIRED OF ADS popup appears after 2nd interstitial and activates 20 MIN AD-FREE',
+        (WidgetTester tester) async {
+      AdService.instance.resetInterstitialTrackingForTest();
+      addTearDown(AdService.instance.resetInterstitialTrackingForTest);
+
+      int interstitialCount = 0;
+      int rewardedCount = 0;
+
+      AdService.instance.debugShowInterstitialAdOverride = ({
+        VoidCallback? onDismissed,
+      }) async {
+        interstitialCount++;
+        AdService.instance.recordInterstitialShown();
+        onDismissed?.call();
+        return true;
+      };
+
+      AdService.instance.debugShowRewardedAdOverride = ({
+        required Function(RewardItem reward) onUserEarnedReward,
+        VoidCallback? onDismissed,
+      }) async {
+        rewardedCount++;
+        await onUserEarnedReward(RewardItem(1, 'ad_free_20m'));
+        onDismissed?.call();
+        return true;
+      };
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 12,
+        StorageService.keyCurrentStreak: 11,
+        StorageService.keyCurrentSequence: '0,1,2,3,4,5,6,7,0,1,2,3',
+        StorageService.keyHighScore: 11,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      Future<String> detectHintedTileLabel() async {
+        for (int idx = 1; idx <= 9; idx++) {
+          final label = '$idx';
+          final tileText = find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(label),
+          );
+          final container = tester.widget<AnimatedContainer>(
+            find.ancestor(
+              of: tileText,
+              matching: find.byType(AnimatedContainer),
+            ).first,
+          );
+          final box = container.decoration! as BoxDecoration;
+          if ((box.boxShadow?.first.blurRadius ?? 0) >= 20.0) {
+            return label;
+          }
+        }
+        throw StateError('No hinted tile glowing');
+      }
+
+      final List<String> knownLabels = [
+        '1', '2', '3', '4', '5', '6', '7', '8', '1', '2', '3', '4',
+      ];
+
+      // Complete Level 12 -> 1st interstitial shows & closes, NO popup yet
+      await tester.tap(find.text('CONTINUE (LVL 12)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 8000));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+
+      for (final label in knownLabels) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('LEVEL 12 COMPLETED!'), findsOneWidget);
+
+      await tester.tap(find.text('CONTINUE TO LEVEL 13'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(interstitialCount, 1);
+      expect(find.byKey(const ValueKey('ad_free_offer_dialog')), findsNothing);
+
+      // Complete Level 13 (uses HINT (FREE) to reveal 13th tile, no interstitial on Lvl 13)
+      await tester.pump(const Duration(milliseconds: 8000));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+      for (final label in knownLabels) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.tap(find.text('HINT (FREE)'));
+      await tester.pump(const Duration(milliseconds: 50));
+      final thirteenthLabel = await detectHintedTileLabel();
+      knownLabels.add(thirteenthLabel);
+      await tester.tap(find.descendant(
+        of: find.byType(GridView),
+        matching: find.text(thirteenthLabel),
+      ));
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('LEVEL 13 COMPLETED!'), findsOneWidget);
+
+      await tester.tap(find.text('CONTINUE TO LEVEL 14'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(interstitialCount, 1);
+      expect(find.byKey(const ValueKey('ad_free_offer_dialog')), findsNothing);
+
+      // Complete Level 14 (uses HINT (FREE) to reveal 14th tile)
+      await tester.pump(const Duration(milliseconds: 8500));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+      for (final label in knownLabels) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.tap(find.text('HINT (FREE)'));
+      await tester.pump(const Duration(milliseconds: 50));
+      final fourteenthLabel = await detectHintedTileLabel();
+      await tester.tap(find.descendant(
+        of: find.byType(GridView),
+        matching: find.text(fourteenthLabel),
+      ));
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('LEVEL 14 COMPLETED!'), findsOneWidget);
+
+      // Simulate >=60s elapsed since 1st interstitial so 2nd interstitial triggers
+      AdService.instance.recordInterstitialShown(
+        DateTime.now().subtract(const Duration(seconds: 61)),
+        false,
+      );
+
+      await tester.tap(find.text('CONTINUE TO LEVEL 15'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // After 2nd interstitial closes, Spotify-style TIRED OF ADS? popup appears before Level 15 playback
+      expect(interstitialCount, 2);
+      expect(find.byKey(const ValueKey('ad_free_offer_dialog')), findsOneWidget);
+      expect(find.text('TIRED OF ADS?'), findsOneWidget);
+      expect(
+        find.text('Watch 1 short video for 20 MIN AD-FREE.\nNo popup ads or bottom ads!'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('ad_free_offer_watch_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(rewardedCount, 1);
+      expect(find.byKey(const ValueKey('ad_free_offer_dialog')), findsNothing);
+      expect(AdService.instance.isInterstitialFreeActive(), true);
+      expect(AdService.instance.shouldDisplayInterstitialOnLevelComplete(16), false);
+
+      // Level 15 Reverse Mode starts cleanly after ad finishes
+      await tester.pump(const Duration(milliseconds: 2400));
+      expect(find.textContaining('Reverse'), findsWidgets);
+
+      // Drain SnackBar and clean up timers
+      await tester.pump(const Duration(milliseconds: 2600));
       await tester.tap(find.byIcon(Icons.home_outlined));
       await tester.pump(const Duration(milliseconds: 2800));
     });

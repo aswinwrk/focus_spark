@@ -7,12 +7,82 @@ class AdService {
   static final AdService instance = AdService._internal();
   AdService._internal();
 
+  static const Duration interstitialCooldown = Duration(seconds: 60);
+  static const Duration interstitialFreePassDuration = Duration(minutes: 20);
+
   bool _isInitialized = false;
   RewardedAd? _rewardedAd;
   bool _isRewardedAdLoading = false;
 
   InterstitialAd? _interstitialAd;
   bool _isInterstitialAdLoading = false;
+
+  DateTime? _lastInterstitialShownAt;
+  int _interstitialFreeUntilMs = 0;
+  int _interstitialsShownCount = 0;
+
+  @visibleForTesting
+  Future<bool> Function({
+    required Function(RewardItem reward) onUserEarnedReward,
+    VoidCallback? onDismissed,
+  })? debugShowRewardedAdOverride;
+
+  @visibleForTesting
+  Future<bool> Function({VoidCallback? onDismissed})?
+      debugShowInterstitialAdOverride;
+
+  bool get isRewardedAdReady =>
+      debugShowRewardedAdOverride != null || (!kIsWeb && _rewardedAd != null);
+
+  int get interstitialsShownCount => _interstitialsShownCount;
+
+  void setInterstitialFreeUntilMs(int epochMs) {
+    _interstitialFreeUntilMs = epochMs;
+  }
+
+  int get interstitialFreeUntilMs => _interstitialFreeUntilMs;
+
+  bool isInterstitialFreeActive([DateTime? now]) {
+    final currentMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return currentMs < _interstitialFreeUntilMs;
+  }
+
+  Duration remainingInterstitialFreeDuration([DateTime? now]) {
+    final currentMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final remainingMs = _interstitialFreeUntilMs - currentMs;
+    if (remainingMs <= 0) return Duration.zero;
+    return Duration(milliseconds: remainingMs);
+  }
+
+  int activateInterstitialFreePass([DateTime? now]) {
+    final current = now ?? DateTime.now();
+    _interstitialFreeUntilMs =
+        current.add(interstitialFreePassDuration).millisecondsSinceEpoch;
+    return _interstitialFreeUntilMs;
+  }
+
+  bool isInterstitialCooldownElapsed([DateTime? now]) {
+    if (_lastInterstitialShownAt == null) return true;
+    final current = now ?? DateTime.now();
+    return current.difference(_lastInterstitialShownAt!) >=
+        interstitialCooldown;
+  }
+
+  void recordInterstitialShown([DateTime? at, bool incrementCount = true]) {
+    _lastInterstitialShownAt = at ?? DateTime.now();
+    if (incrementCount) {
+      _interstitialsShownCount++;
+    }
+  }
+
+  @visibleForTesting
+  void resetInterstitialTrackingForTest() {
+    _lastInterstitialShownAt = null;
+    _interstitialFreeUntilMs = 0;
+    _interstitialsShownCount = 0;
+    debugShowRewardedAdOverride = null;
+    debugShowInterstitialAdOverride = null;
+  }
 
   // Official Google Mobile Ads Test Ad Unit IDs
   static String get bannerAdUnitId {
@@ -102,6 +172,13 @@ class AdService {
     required Function(RewardItem reward) onUserEarnedReward,
     VoidCallback? onDismissed,
   }) async {
+    if (debugShowRewardedAdOverride != null) {
+      return debugShowRewardedAdOverride!(
+        onUserEarnedReward: onUserEarnedReward,
+        onDismissed: onDismissed,
+      );
+    }
+
     if (kIsWeb) {
       onDismissed?.call();
       return false;
@@ -211,18 +288,44 @@ class AdService {
     );
   }
 
-  /// Custom Interstitial frequency rule evaluation (Option B - Balanced 2-level gap):
+  /// Custom Interstitial frequency rule evaluation (Every 2 levels from Level 11+):
   /// - Levels 1 - 10: No Interstitial Ad (zero ads)
-  /// - Levels 11+: Every 3 levels (Level 13, 16, 19, 22, 25...), leaving a full 2-level gap
+  /// - Levels 11+: Every 2 completed levels (Level 12, 14, 16, 18, 20...)
   static bool shouldShowInterstitialOnLevelComplete(int completedLevel) {
     if (completedLevel <= 10) {
       return false;
     }
-    return (completedLevel - 10) % 3 == 0;
+    return completedLevel % 2 == 0;
+  }
+
+  /// Checks level cadence, 20-minute ad-free interstitial pass, and 60s cooldown.
+  bool shouldDisplayInterstitialOnLevelComplete(
+    int completedLevel, {
+    DateTime? now,
+  }) {
+    if (!shouldShowInterstitialOnLevelComplete(completedLevel)) {
+      return false;
+    }
+    if (isInterstitialFreeActive(now)) {
+      return false;
+    }
+    if (!isInterstitialCooldownElapsed(now)) {
+      return false;
+    }
+    return true;
   }
 
   /// Show Interstitial Ad if available or load on-demand
   Future<bool> showInterstitialAdOrLoad({VoidCallback? onDismissed}) async {
+    if (isInterstitialFreeActive() || !isInterstitialCooldownElapsed()) {
+      onDismissed?.call();
+      return false;
+    }
+
+    if (debugShowInterstitialAdOverride != null) {
+      return debugShowInterstitialAdOverride!(onDismissed: onDismissed);
+    }
+
     if (kIsWeb) {
       onDismissed?.call();
       return false;
@@ -276,9 +379,11 @@ class AdService {
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdShowedFullScreenContent: (ad) {
         debugPrint('Interstitial Ad showed full screen content.');
+        recordInterstitialShown();
         onAdOpened?.call();
       },
       onAdDismissedFullScreenContent: (ad) {
+        recordInterstitialShown(null, false);
         ad.dispose();
         onAdClosed?.call();
         onDismissed?.call();

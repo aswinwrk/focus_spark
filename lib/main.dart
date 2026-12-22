@@ -196,6 +196,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   bool _isVisualTutorialActive = false;
   bool _isTutorialWaitingForTap = false;
   bool _showReverseAnnouncementOverlay = false;
+  Timer? _adFreeCountdownTimer;
+  bool _isLoadingBreakAdPass = false;
+  int _interstitialsShownThisSession = 0;
+  bool _hasOfferedAdFreePopupThisSession = false;
 
   // Google Play Games multi-account sync coordination
   Future<bool>? _activeSyncFuture;
@@ -249,17 +253,31 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   void _initAdMobBanner() async {
+    if (AdService.instance.isInterstitialFreeActive()) return;
+    _bannerAd?.dispose();
     _bannerAd = await AdService.instance.createBannerAd(
       onAdLoaded: (ad) {
-        if (mounted) setState(() => _isBannerAdLoaded = true);
+        if (mounted && !AdService.instance.isInterstitialFreeActive()) {
+          setState(() => _isBannerAdLoaded = true);
+        } else {
+          ad.dispose();
+          if (identical(_bannerAd, ad)) {
+            _bannerAd = null;
+          }
+        }
       },
       onAdFailedToLoad: (ad, error) {
         ad.dispose();
+        if (identical(_bannerAd, ad)) {
+          _bannerAd = null;
+        }
         if (mounted) {
           setState(() => _isBannerAdLoaded = false);
           // Retry loading banner ad after 4 seconds
           Timer(const Duration(seconds: 4), () {
-            if (mounted && !_isBannerAdLoaded) {
+            if (mounted &&
+                !_isBannerAdLoaded &&
+                !AdService.instance.isInterstitialFreeActive()) {
               _initAdMobBanner();
             }
           });
@@ -274,6 +292,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     _praiseController.dispose();
     _tutorialHandController.dispose();
     _timerNotifier.dispose();
+    _adFreeCountdownTimer?.cancel();
     _bannerAd?.dispose();
     _particleManager.disposeTicker();
     _particleManager.dispose();
@@ -480,6 +499,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _hasSeenHintTip = _storageService!.hasSeenHintTip();
       _hasSeenSpotlightOnboarding = _storageService!.hasSeenSpotlightOnboarding();
       _showTutorialCard = !_hasSeenTutorial;
+      AdService.instance.setInterstitialFreeUntilMs(
+        _storageService!.getInterstitialFreeUntilMs(),
+      );
+      _syncAdFreeTimer();
 
       if (!preserveActiveGameplay) {
         if (!_hasSeenTutorial) {
@@ -749,6 +772,91 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _triggerHaptic(HapticType.light);
     }
     await _storageService?.setHapticsMuted(_isHapticsMuted);
+  }
+
+  void _syncAdFreeTimer() {
+    if (AdService.instance.isInterstitialFreeActive()) {
+      _adFreeCountdownTimer ??=
+          Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        if (!AdService.instance.isInterstitialFreeActive()) {
+          _adFreeCountdownTimer?.cancel();
+          _adFreeCountdownTimer = null;
+          _initAdMobBanner();
+        }
+        setState(() {});
+      });
+    } else {
+      _adFreeCountdownTimer?.cancel();
+      _adFreeCountdownTimer = null;
+    }
+  }
+
+  String _formatRemainingDuration(Duration d) {
+    final int totalSeconds = d.inSeconds.clamp(0, 99 * 60 + 59);
+    final String mins = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final String secs = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  Future<void> _watchAdForBreakAdFreePass({VoidCallback? onComplete}) async {
+    bool completed = false;
+    void completeOnce() {
+      if (completed) return;
+      completed = true;
+      onComplete?.call();
+    }
+
+    if (_isLoadingBreakAdPass || AdService.instance.isInterstitialFreeActive()) {
+      completeOnce();
+      return;
+    }
+    setState(() => _isLoadingBreakAdPass = true);
+    bool earned = false;
+    try {
+      final bool shown = await AdService.instance.showRewardedAdOrLoad(
+        onUserEarnedReward: (_) async {
+          earned = true;
+          final int untilMs =
+              AdService.instance.activateInterstitialFreePass();
+          await _storageService?.setInterstitialFreeUntilMs(untilMs);
+          if (!mounted) return;
+          _bannerAd?.dispose();
+          _bannerAd = null;
+          setState(() {
+            _isBannerAdLoaded = false;
+          });
+          _syncAdFreeTimer();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('20 MIN AD-FREE! No popup ads or bottom ads.'),
+              behavior: SnackBarBehavior.floating,
+              backgroundColor: Color(0xFF10B981),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        },
+        onDismissed: completeOnce,
+      );
+      if (!shown) {
+        if (!earned && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Video ad unavailable right now. Please try again.'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+        completeOnce();
+      }
+    } catch (_) {
+      completeOnce();
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingBreakAdPass = false);
+      }
+    }
   }
 
   Future<void> _selectTheme(int index) async {
@@ -1035,8 +1143,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   void _startSession({bool forceSpotlightTour = false}) async {
-    final currentLevelBeforeRestart = _level;
-
     void launchGame() {
       if (!mounted) return;
       _cancelInputTimer();
@@ -1073,6 +1179,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _isHintNudged = false;
         _isSpotlightOnboardingActive = false;
         _spotlightStepIndex = 0;
+        _interstitialsShownThisSession = 0;
+        _hasOfferedAdFreePopupThisSession = false;
         _tileEntryScales = List.filled(9, 0.0);
       });
 
@@ -1106,18 +1214,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       });
     }
 
-    if (currentLevelBeforeRestart > 10) {
-      if (kIsWeb) {
-        _showTestInterstitialOverlay(onDismissed: launchGame);
-      } else {
-        final shown = await AdService.instance.showInterstitialAdOrLoad(onDismissed: launchGame);
-        if (!shown) {
-          launchGame();
-        }
-      }
-    } else {
-      launchGame();
-    }
+    // Never show an unexpected interstitial immediately when tapping New Session / Restart.
+    launchGame();
   }
 
   void _continueSession() async {
@@ -2965,6 +3063,14 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                               ],
                             ),
                           ),
+
+                          if (_level >= 11 ||
+                              AdService.instance.isInterstitialFreeActive()) ...[
+                            const SizedBox(height: 8),
+                            Center(
+                              child: _buildBreakAdFreeButton(theme),
+                            ),
+                          ],
                         ],
                       ),
                         ),
@@ -2975,6 +3081,123 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               ),
             ),
           ),
+    );
+  }
+
+  Widget _buildBreakAdFreeButton(GameTheme theme) {
+    final Duration remaining =
+        AdService.instance.remainingInterstitialFreeDuration();
+    final bool isActive = remaining > Duration.zero;
+    const Color activeColor = Color(0xFF10B981);
+    const Color idleColor = Color(0xFFF59E0B);
+    final Color accent = isActive ? activeColor : idleColor;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey(
+          isActive ? 'break_ad_free_active_badge' : 'watch_break_ad_free_btn',
+        ),
+        onTap: (isActive || _isLoadingBreakAdPass)
+            ? null
+            : () => _watchAdForBreakAdFreePass(),
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: isActive ? 0.16 : 0.14),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: accent.withValues(alpha: isActive ? 0.55 : 0.55),
+              width: 1.2,
+            ),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isActive)
+                  Icon(
+                    Icons.verified_user_rounded,
+                    size: 16,
+                    color: accent,
+                  )
+                else
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.22),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.65),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.block_rounded,
+                          size: 11,
+                          color: accent,
+                        ),
+                        const SizedBox(width: 2),
+                        Text(
+                          'AD',
+                          style: GoogleFonts.exo2(
+                            fontSize: 9,
+                            fontWeight: FontWeight.w900,
+                            color: accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(width: 8),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isActive
+                          ? 'AD-FREE • ${_formatRemainingDuration(remaining)}'
+                          : (_isLoadingBreakAdPass
+                              ? 'LOADING VIDEO AD...'
+                              : '20 MIN AD-FREE'),
+                      style: GoogleFonts.exo2(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: accent,
+                      ),
+                    ),
+                    Text(
+                      isActive
+                          ? 'No popup ads or bottom ads'
+                          : 'Watch 1 video • No Ads',
+                      style: GoogleFonts.exo2(
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w600,
+                        color: theme.textPrimary.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+                if (!isActive) ...[
+                  const SizedBox(width: 8),
+                  Icon(
+                    Icons.play_circle_filled_rounded,
+                    size: 17,
+                    color: accent,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -3949,7 +4172,9 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   Widget _buildBannerAdSpace(GameTheme theme) {
-    if (!_isBannerAdLoaded || _bannerAd == null) {
+    if (AdService.instance.isInterstitialFreeActive() ||
+        !_isBannerAdLoaded ||
+        _bannerAd == null) {
       return const SizedBox.shrink();
     }
     return Container(
@@ -3973,11 +4198,195 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     );
   }
 
+  void _showAdFreeOfferDialog(
+    GameTheme theme, {
+    required VoidCallback onContinue,
+  }) {
+    if (!mounted) {
+      onContinue();
+      return;
+    }
+
+    const Color offerAccent = Color(0xFFF59E0B);
+    bool handled = false;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.82),
+      builder: (dialogCtx) {
+        return PopScope(
+          canPop: true,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop && !handled) {
+              handled = true;
+              onContinue();
+            }
+          },
+          child: Dialog(
+            key: const ValueKey('ad_free_offer_dialog'),
+            backgroundColor: Colors.transparent,
+            insetPadding:
+                const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 360),
+              padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
+              decoration: BoxDecoration(
+                color: theme.panelBg.withValues(alpha: 0.97),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: offerAccent.withValues(alpha: 0.65),
+                  width: 1.6,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: offerAccent.withValues(alpha: 0.28),
+                    blurRadius: 28,
+                    spreadRadius: 2,
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: offerAccent.withValues(alpha: 0.16),
+                      border: Border.all(
+                        color: offerAccent.withValues(alpha: 0.8),
+                        width: 1.8,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: offerAccent.withValues(alpha: 0.35),
+                          blurRadius: 16,
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.block_rounded,
+                          size: 26,
+                          color: offerAccent,
+                        ),
+                        Text(
+                          'NO ADS',
+                          style: GoogleFonts.exo2(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.8,
+                            color: offerAccent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'TIRED OF ADS?',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.exo2(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: 1.4,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Watch 1 short video for 20 MIN AD-FREE.\nNo popup ads or bottom ads!',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.exo2(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                      color: theme.textPrimary.withValues(alpha: 0.86),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      key: const ValueKey('ad_free_offer_watch_btn'),
+                      onPressed: () {
+                        handled = true;
+                        Navigator.of(dialogCtx).pop();
+                        _watchAdForBreakAdFreePass(onComplete: onContinue);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: offerAccent,
+                        foregroundColor: Colors.black,
+                        elevation: 6,
+                        shadowColor: offerAccent.withValues(alpha: 0.55),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'WATCH 1 AD • 20 MIN FREE',
+                          style: GoogleFonts.exo2(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.9,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    key: const ValueKey('ad_free_offer_dismiss_btn'),
+                    onPressed: () {
+                      handled = true;
+                      Navigator.of(dialogCtx).pop();
+                      onContinue();
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 6,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      'NO THANKS',
+                      style: GoogleFonts.exo2(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.1,
+                        color: theme.textPrimary.withValues(alpha: 0.58),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   // ── Level Progression Helper ─────────────────────────────────────────────
   void _advanceToNextLevelPlayback(int completedLevel, {bool allowAd = true}) async {
     if (!mounted || _gameState != GameState.successTransition || _isAdvancingLevel) return;
     _isAdvancingLevel = true;
     _playbackSessionId++;
+    final GameTheme theme = _isReverseLevel(_activeDisplayLevel)
+        ? reverseTheme
+        : _themes[_selectedThemeIndex];
 
     void startNextLevelSequence() {
       _isAdvancingLevel = false;
@@ -3996,12 +4405,36 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       }
     }
 
-    if (allowAd && AdService.shouldShowInterstitialOnLevelComplete(completedLevel)) {
+    if (allowAd &&
+        AdService.instance.shouldDisplayInterstitialOnLevelComplete(
+          completedLevel,
+        )) {
+      final int shownBefore = AdService.instance.interstitialsShownCount;
+      void onInterstitialClosed() {
+        if (AdService.instance.interstitialsShownCount > shownBefore) {
+          _interstitialsShownThisSession++;
+        }
+        final bool shouldOffer = !_hasOfferedAdFreePopupThisSession &&
+            _interstitialsShownThisSession >= 2 &&
+            !AdService.instance.isInterstitialFreeActive() &&
+            AdService.instance.isRewardedAdReady &&
+            mounted &&
+            _gameState == GameState.successTransition;
+        if (shouldOffer) {
+          _hasOfferedAdFreePopupThisSession = true;
+          _showAdFreeOfferDialog(theme, onContinue: startNextLevelSequence);
+        } else {
+          startNextLevelSequence();
+        }
+      }
+
       try {
         if (kIsWeb) {
           _showTestInterstitialOverlay(onDismissed: startNextLevelSequence);
         } else {
-          final shown = await AdService.instance.showInterstitialAdOrLoad(onDismissed: startNextLevelSequence);
+          final shown = await AdService.instance.showInterstitialAdOrLoad(
+            onDismissed: onInterstitialClosed,
+          );
           if (!shown) {
             startNextLevelSequence();
           }

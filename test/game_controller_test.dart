@@ -85,24 +85,81 @@ void main() {
       expect(controller.calculateStars(0.10), 1);
     });
 
-    test('Option B Interstitial schedule has 0 ads for Lvl 1-10 and 2-level gap for Lvl 11+', () {
+    test('Interstitial schedule has 0 ads for Lvl 1-10 and every 2 levels for Lvl 11+', () {
       // Levels 1 to 10: ZERO ads
       for (int i = 1; i <= 10; i++) {
         expect(AdService.shouldShowInterstitialOnLevelComplete(i), false);
       }
 
-      // Levels 11+: 2 levels gap in between (13, 16, 19, 22...)
+      // Levels 11+: every 2 completed levels (12, 14, 16, 18...)
       expect(AdService.shouldShowInterstitialOnLevelComplete(11), false);
-      expect(AdService.shouldShowInterstitialOnLevelComplete(12), false);
-      expect(AdService.shouldShowInterstitialOnLevelComplete(13), true);
-
-      expect(AdService.shouldShowInterstitialOnLevelComplete(14), false);
+      expect(AdService.shouldShowInterstitialOnLevelComplete(12), true);
+      expect(AdService.shouldShowInterstitialOnLevelComplete(13), false);
+      expect(AdService.shouldShowInterstitialOnLevelComplete(14), true);
       expect(AdService.shouldShowInterstitialOnLevelComplete(15), false);
       expect(AdService.shouldShowInterstitialOnLevelComplete(16), true);
-
       expect(AdService.shouldShowInterstitialOnLevelComplete(17), false);
-      expect(AdService.shouldShowInterstitialOnLevelComplete(18), false);
-      expect(AdService.shouldShowInterstitialOnLevelComplete(19), true);
+      expect(AdService.shouldShowInterstitialOnLevelComplete(18), true);
+    });
+
+    test('Interstitial enforces 60s minimum cooldown and 20m rewarded break-ad-free pass', () {
+      final adService = AdService.instance;
+      adService.resetInterstitialTrackingForTest();
+      addTearDown(adService.resetInterstitialTrackingForTest);
+
+      final t0 = DateTime(2026, 12, 21, 14, 0, 0);
+      expect(adService.shouldDisplayInterstitialOnLevelComplete(12, now: t0), true);
+
+      // 60-second minimum cooldown between interstitials
+      adService.recordInterstitialShown(t0);
+      expect(
+        adService.shouldDisplayInterstitialOnLevelComplete(
+          14,
+          now: t0.add(const Duration(seconds: 59)),
+        ),
+        false,
+      );
+      expect(
+        adService.shouldDisplayInterstitialOnLevelComplete(
+          14,
+          now: t0.add(const Duration(seconds: 60)),
+        ),
+        true,
+      );
+
+      // 20-minute rewarded break-ad-free pass suppresses interstitials until expiry
+      final t1 = t0.add(const Duration(minutes: 2));
+      adService.activateInterstitialFreePass(t1);
+      expect(
+        adService.shouldDisplayInterstitialOnLevelComplete(
+          16,
+          now: t1.add(const Duration(minutes: 19, seconds: 59)),
+        ),
+        false,
+      );
+      expect(
+        adService.shouldDisplayInterstitialOnLevelComplete(
+          16,
+          now: t1.add(const Duration(minutes: 20)),
+        ),
+        true,
+      );
+
+      // Shown counter increments only when incrementCount is true
+      expect(adService.interstitialsShownCount, 1);
+      adService.recordInterstitialShown(t1, false);
+      expect(adService.interstitialsShownCount, 1);
+      adService.recordInterstitialShown(t1);
+      expect(adService.interstitialsShownCount, 2);
+
+      // Rewarded readiness reflects test override / loaded state
+      expect(adService.isRewardedAdReady, false);
+      adService.debugShowRewardedAdOverride = ({
+        required onUserEarnedReward,
+        onDismissed,
+      }) async =>
+          true;
+      expect(adService.isRewardedAdReady, true);
     });
   });
 }
