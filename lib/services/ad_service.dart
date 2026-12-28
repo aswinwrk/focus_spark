@@ -84,23 +84,29 @@ class AdService {
     debugShowInterstitialAdOverride = null;
   }
 
-  // Official Google Mobile Ads Test Ad Unit IDs
+  // Production Android Ad Unit IDs in release builds; Google Test IDs in debug/test builds
   static String get bannerAdUnitId {
     if (kIsWeb) return 'ca-app-pub-3940256099942544/6300978111';
     if (!kIsWeb && Platform.isIOS) return 'ca-app-pub-3940256099942544/2934735716';
-    return 'ca-app-pub-3940256099942544/6300978111';
+    return kReleaseMode
+        ? 'ca-app-pub-2847820268151967/6226660557'
+        : 'ca-app-pub-3940256099942544/6300978111';
   }
 
   static String get rewardedAdUnitId {
     if (kIsWeb) return 'ca-app-pub-3940256099942544/5224354917';
     if (!kIsWeb && Platform.isIOS) return 'ca-app-pub-3940256099942544/1712485313';
-    return 'ca-app-pub-3940256099942544/5224354917';
+    return kReleaseMode
+        ? 'ca-app-pub-2847820268151967/8330079719'
+        : 'ca-app-pub-3940256099942544/5224354917';
   }
 
   static String get interstitialAdUnitId {
     if (kIsWeb) return 'ca-app-pub-3940256099942544/1033173712';
     if (!kIsWeb && Platform.isIOS) return 'ca-app-pub-3940256099942544/4424216850';
-    return 'ca-app-pub-3940256099942544/1033173712';
+    return kReleaseMode
+        ? 'ca-app-pub-2847820268151967/8317637279'
+        : 'ca-app-pub-3940256099942544/1033173712';
   }
 
   /// Initialize AdMob SDK

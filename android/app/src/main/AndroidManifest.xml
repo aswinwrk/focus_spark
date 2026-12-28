@@ -9,10 +9,10 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round">
-        <!-- Sample AdMob App ID: ca-app-pub-3940256099942544~3347511713 -->
+        <!-- Production AdMob App ID -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713"/>
+            android:value="ca-app-pub-2847820268151967~8689172366"/>
         <!-- Disable Play Games v2 automatic startup provider so offline launch never triggers sign-in popups -->
         <provider
             android:name="com.google.android.gms.games.provider.PlayGamesInitProvider"
