@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:focus_spark/main.dart';
 import 'package:focus_spark/services/ad_service.dart';
+import 'package:focus_spark/services/growth_service.dart';
 import 'package:focus_spark/services/storage_service.dart';
 import 'package:focus_spark/ui/components/spotlight_onboarding_overlay.dart';
 
@@ -531,26 +534,17 @@ void main() {
       await tester.tap(find.byIcon(Icons.home_outlined));
       await tester.pump(const Duration(milliseconds: 200));
 
-      // Open How to Play and replay Spotlight Tour cleanly
+      // Open How to Play and verify SPOTLIGHT TOUR button is removed
       await tester.tap(find.byIcon(Icons.help_outline_rounded));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('SPOTLIGHT TOUR'), findsOneWidget);
-      expect(find.byKey(const ValueKey('tutorial_modal_spotlight_glow')), findsOneWidget);
+      expect(find.text('SPOTLIGHT TOUR'), findsNothing);
+      expect(find.byKey(const ValueKey('tutorial_modal_spotlight_glow')), findsNothing);
       expect(find.byKey(const ValueKey('tutorial_modal_gotit_glow')), findsOneWidget);
+      expect(find.text('GOT IT!'), findsOneWidget);
 
-      await tester.tap(find.text('SPOTLIGHT TOUR'));
-      await tester.pump(const Duration(milliseconds: 700));
-      await tester.pump();
-      expect(find.text('STEP 1 OF 3 • PATTERN MEMORY'), findsOneWidget);
-
-      // Skip closes spotlight and begins playback
-      await tester.tap(find.text('SKIP'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('STEP 1 OF 3 • PATTERN MEMORY'), findsNothing);
-
-      // Clean up pending timers by going home
-      await tester.tap(find.byIcon(Icons.home_outlined));
-      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.tap(find.text('GOT IT!'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('HOW TO PLAY'), findsNothing);
     });
 
     testWidgets('Minimizing during Spotlight Onboarding does not freeze RESUME SESSION behind overlay',
@@ -993,6 +987,337 @@ void main() {
 
       // Drain SnackBar and clean up timers
       await tester.pump(const Duration(milliseconds: 2600));
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets('Victory modal CHALLENGE button shares score with Play Store link and milestone Level 5 triggers In-App Review',
+        (WidgetTester tester) async {
+      GrowthService.instance.resetForTest();
+      addTearDown(GrowthService.instance.resetForTest);
+
+      final List<String> sharedMessages = <String>[];
+      int reviewRequests = 0;
+
+      GrowthService.instance.debugShareOverride = (String message) async {
+        sharedMessages.add(message);
+        return true;
+      };
+      GrowthService.instance.debugRequestReviewOverride = () async {
+        reviewRequests++;
+        return true;
+      };
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 5,
+        StorageService.keyCurrentStreak: 4,
+        StorageService.keyCurrentSequence: '0,1,2,3,4',
+        StorageService.keyHighScore: 4,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 5)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      // Advance past Reverse Mode announcement + 5-tile playback
+      await tester.pump(const Duration(milliseconds: 6800));
+      expect(find.text('🔄 Tap the pattern in REVERSE order!'), findsOneWidget);
+
+      // Tap reversed sequence: tiles 5, 4, 3, 2, 1
+      for (final label in ['5', '4', '3', '2', '1']) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('LEVEL 5 COMPLETED!'), findsOneWidget);
+
+      // Milestone Level 5 requests In-App Review once and persists cooldown
+      expect(reviewRequests, 1);
+      final prefs = await SharedPreferences.getInstance();
+      expect((prefs.getInt(StorageService.keyLastReviewPromptMs) ?? 0) > 0, true);
+
+      // Tapping CHALLENGE shares score & Play Store URL without closing Victory dialog
+      expect(find.byKey(const ValueKey('victory_challenge_share_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('victory_challenge_share_btn')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(sharedMessages.length, 1);
+      expect(sharedMessages.single, contains('Level 5'));
+      expect(sharedMessages.single, contains('Best: LVL 5'));
+      expect(sharedMessages.single, contains(GrowthService.playStoreUrl));
+      expect(find.text('LEVEL 5 COMPLETED!'), findsOneWidget);
+
+      await tester.tap(find.text('MAIN MENU'));
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets('Pausing during playerInput and tapping RESUME SESSION resumes input progress without replaying pattern',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 4,
+        StorageService.keyCurrentStreak: 3,
+        StorageService.keyCurrentSequence: '0,1,2,3',
+        StorageService.keyHighScore: 3,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // First verify pausing MID-PLAYBACK resumes playback cleanly
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Watch the spark pattern carefully...'), findsOneWidget);
+
+      await tester.tap(find.text('PAUSE'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+
+      await tester.tap(find.text('RESUME SESSION'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('SESSION PAUSED'), findsNothing);
+      expect(find.text('Watch the spark pattern carefully...'), findsOneWidget);
+
+      // Finish 4-tile playback and enter input phase
+      await tester.pump(const Duration(milliseconds: 3500));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+
+      // Tap first 2 tiles ('1', '2') and consume 2 seconds of input time
+      for (final label in ['1', '2']) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.pump(const Duration(milliseconds: 2000));
+      // Verify timer has elapsed below 12.5s (total for Lvl 4 = 14.0s)
+      expect(find.text('14.0s'), findsNothing);
+
+      // Pause during playerInput and then tap RESUME SESSION
+      await tester.tap(find.text('PAUSE'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+
+      await tester.tap(find.text('RESUME SESSION'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Must resume directly into playerInput WITHOUT replaying pattern or resetting timer to 14.0s
+      expect(find.text('SESSION PAUSED'), findsNothing);
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+      expect(find.text('Watch the spark pattern carefully...'), findsNothing);
+      expect(find.text('14.0s'), findsNothing);
+
+      // Tapping ONLY remaining tiles ('3', '4') completes Level 4 immediately
+      for (final label in ['3', '4']) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('LEVEL 4 COMPLETED!'), findsOneWidget);
+
+      await tester.tap(find.text('MAIN MENU'));
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets(
+        'Dismissing WATCH (+AD) early and tapping RESUME SESSION does not replay pattern',
+        (WidgetTester tester) async {
+      AdService.instance.resetInterstitialTrackingForTest();
+      addTearDown(AdService.instance.resetInterstitialTrackingForTest);
+
+      int adRequests = 0;
+      bool grantReward = false;
+      AdService.instance.debugShowRewardedAdOverride = ({
+        required Function(RewardItem reward) onUserEarnedReward,
+        VoidCallback? onDismissed,
+      }) async {
+        adRequests++;
+        // Simulate native AdActivity opening over the Flutter activity
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        if (grantReward) {
+          await onUserEarnedReward(RewardItem(1, 'watch_again'));
+        }
+        // Simulate returning to app after closing/backing out of the ad
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        onDismissed?.call();
+        return true;
+      };
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 4,
+        StorageService.keyCurrentStreak: 3,
+        StorageService.keyCurrentSequence: '0,1,2,3',
+        StorageService.keyHighScore: 3,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 4200));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+
+      // 1st Watch Again uses the free replay in level
+      await tester.tap(find.text('WATCH AGAIN'));
+      await tester.pump(const Duration(milliseconds: 4200));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+      expect(find.text('WATCH (+AD)'), findsOneWidget);
+
+      // 2nd Watch Again opens rewarded ad, user backs out early without reward
+      grantReward = false;
+      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(adRequests, 1);
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+      expect(find.text('Watch the full video to claim your reward.'), findsOneWidget);
+
+      // Tapping RESUME SESSION must resume playerInput without replaying pattern
+      await tester.tap(find.text('RESUME SESSION'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('SESSION PAUSED'), findsNothing);
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+      expect(find.text('Watch the spark pattern carefully...'), findsNothing);
+      expect(find.text('WATCH (+AD)'), findsOneWidget);
+
+      // Let the reminder SnackBar finish cleanly before watching the full ad
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 2200));
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Watching full ad WITH reward does replay the pattern
+      grantReward = true;
+      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(adRequests, 2);
+      expect(find.text('Watch the full video to claim your reward.'), findsNothing);
+      expect(find.text('Watch the spark pattern carefully...'), findsOneWidget);
+
+      // Finish playback and return home cleanly
+      await tester.pump(const Duration(milliseconds: 4200));
+      await tester.tap(find.text('PAUSE'));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets(
+        'Double-tapping WATCH (+AD) while ad load is pending triggers only one ad request',
+        (WidgetTester tester) async {
+      AdService.instance.resetInterstitialTrackingForTest();
+      addTearDown(AdService.instance.resetInterstitialTrackingForTest);
+
+      int adRequests = 0;
+      final Completer<bool> loadCompleter = Completer<bool>();
+      VoidCallback? capturedDismiss;
+
+      AdService.instance.debugShowRewardedAdOverride = ({
+        required Function(RewardItem reward) onUserEarnedReward,
+        VoidCallback? onDismissed,
+      }) async {
+        adRequests++;
+        capturedDismiss = onDismissed;
+        return loadCompleter.future;
+      };
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 4,
+        StorageService.keyCurrentStreak: 3,
+        StorageService.keyCurrentSequence: '0,1,2,3',
+        StorageService.keyHighScore: 3,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 4200));
+
+      // Consume free replay first
+      await tester.tap(find.text('WATCH AGAIN'));
+      await tester.pump(const Duration(milliseconds: 4200));
+      expect(find.text('WATCH (+AD)'), findsOneWidget);
+
+      // First tap starts pending ad load
+      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.pump();
+      expect(adRequests, 1);
+
+      // Second tap while ad is still pending must be ignored by _isAdActive guard
+      await tester.tap(find.text('WATCH (+AD)'), warnIfMissed: false);
+      await tester.pump();
+      expect(adRequests, 1);
+
+      // Release ad load as failed/offline and dismiss AD NOT AVAILABLE dialog
+      loadCompleter.complete(false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('AD NOT AVAILABLE'), findsOneWidget);
+      await tester.tap(find.text('OK'));
+      await tester.pump(const Duration(milliseconds: 200));
+      capturedDismiss?.call();
+
+      // Now guard is released and button is usable again
+      AdService.instance.debugShowRewardedAdOverride = ({
+        required Function(RewardItem reward) onUserEarnedReward,
+        VoidCallback? onDismissed,
+      }) async {
+        adRequests++;
+        await onUserEarnedReward(RewardItem(1, 'watch_again'));
+        onDismissed?.call();
+        return true;
+      };
+      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.pump();
+      expect(adRequests, 2);
+
+      await tester.pump(const Duration(milliseconds: 4200));
+      await tester.tap(find.text('PAUSE'));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.byIcon(Icons.home_outlined));
       await tester.pump(const Duration(milliseconds: 2800));
     });

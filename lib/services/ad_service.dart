@@ -177,12 +177,21 @@ class AdService {
   Future<bool> showRewardedAdOrLoad({
     required Function(RewardItem reward) onUserEarnedReward,
     VoidCallback? onDismissed,
+    VoidCallback? onDismissedWithoutReward,
   }) async {
     if (debugShowRewardedAdOverride != null) {
-      return debugShowRewardedAdOverride!(
-        onUserEarnedReward: onUserEarnedReward,
+      bool rewardEarned = false;
+      final bool shown = await debugShowRewardedAdOverride!(
+        onUserEarnedReward: (reward) {
+          rewardEarned = true;
+          return onUserEarnedReward(reward);
+        },
         onDismissed: onDismissed,
       );
+      if (shown && !rewardEarned) {
+        onDismissedWithoutReward?.call();
+      }
+      return shown;
     }
 
     if (kIsWeb) {
@@ -191,7 +200,12 @@ class AdService {
     }
 
     if (_rewardedAd != null) {
-      _showRewardedAdInstance(_rewardedAd!, onUserEarnedReward, onDismissed);
+      _showRewardedAdInstance(
+        _rewardedAd!,
+        onUserEarnedReward,
+        onDismissed,
+        onDismissedWithoutReward,
+      );
       _rewardedAd = null;
       loadRewardedAd(); // Preload next
       return true;
@@ -217,7 +231,12 @@ class AdService {
             ad.dispose();
             return;
           }
-          _showRewardedAdInstance(ad, onUserEarnedReward, onDismissed);
+          _showRewardedAdInstance(
+            ad,
+            onUserEarnedReward,
+            onDismissed,
+            onDismissedWithoutReward,
+          );
           loadRewardedAd(); // Preload next
           completer.complete(true);
         },
@@ -242,6 +261,7 @@ class AdService {
     RewardedAd ad,
     Function(RewardItem reward) onUserEarnedReward, [
     VoidCallback? onDismissed,
+    VoidCallback? onDismissedWithoutReward,
   ]) {
     bool earnedReward = false;
     RewardItem? earnedRewardItem;
@@ -256,6 +276,8 @@ class AdService {
         onAdClosed?.call();
         if (earnedReward && earnedRewardItem != null) {
           onUserEarnedReward(earnedRewardItem!);
+        } else {
+          onDismissedWithoutReward?.call();
         }
         onDismissed?.call();
       },

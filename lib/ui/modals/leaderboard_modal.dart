@@ -8,6 +8,7 @@ class LeaderboardModal extends StatelessWidget {
   final List<LeaderboardEntry> leaderboard;
   final String activePlayerName;
   final VoidCallback onEditGamerTag;
+  final VoidCallback? onShareScore;
 
   const LeaderboardModal({
     super.key,
@@ -15,6 +16,7 @@ class LeaderboardModal extends StatelessWidget {
     required this.leaderboard,
     required this.activePlayerName,
     required this.onEditGamerTag,
+    this.onShareScore,
   });
 
   static void show(
@@ -23,6 +25,7 @@ class LeaderboardModal extends StatelessWidget {
     required List<LeaderboardEntry> leaderboard,
     required String activePlayerName,
     required VoidCallback onEditGamerTag,
+    VoidCallback? onShareScore,
   }) {
     showDialog(
       context: context,
@@ -31,6 +34,7 @@ class LeaderboardModal extends StatelessWidget {
         leaderboard: leaderboard,
         activePlayerName: activePlayerName,
         onEditGamerTag: onEditGamerTag,
+        onShareScore: onShareScore,
       ),
     );
   }
@@ -260,16 +264,57 @@ class LeaderboardModal extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 18),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(
-                'CLOSE',
-                style: TextStyle(
-                  color: theme.accentColor,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.5,
+            Row(
+              mainAxisAlignment: onShareScore != null
+                  ? MainAxisAlignment.spaceBetween
+                  : MainAxisAlignment.center,
+              children: [
+                if (onShareScore != null)
+                  Flexible(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('leaderboard_share_btn'),
+                      onPressed: onShareScore,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.accentColor,
+                        side: BorderSide(
+                          color: theme.accentColor.withValues(alpha: 0.55),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.share_rounded, size: 14),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'CHALLENGE',
+                          style: GoogleFonts.exo2(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(
+                    'CLOSE',
+                    style: TextStyle(
+                      color: theme.accentColor,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
           ],
         ),

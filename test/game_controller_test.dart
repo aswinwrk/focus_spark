@@ -1,7 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:focus_spark/game/game_controller.dart';
 import 'package:focus_spark/game/game_state_enums.dart';
 import 'package:focus_spark/services/ad_service.dart';
+import 'package:focus_spark/services/growth_service.dart';
+import 'package:focus_spark/services/storage_service.dart';
 
 void main() {
   group('GameController Unit Tests', () {
@@ -160,6 +163,99 @@ void main() {
       }) async =>
           true;
       expect(adService.isRewardedAdReady, true);
+    });
+
+    test('GrowthService formats challenge text safely and enforces 30-day milestone review cooldown', () async {
+      final growth = GrowthService.instance;
+      growth.resetForTest();
+      addTearDown(growth.resetForTest);
+
+      final msg = GrowthService.buildChallengeMessage(
+        level: 12,
+        streak: 11,
+        bestLevel: 14,
+      );
+      expect(msg, contains('Level 12'));
+      expect(msg, contains('Streak: 11'));
+      expect(msg, contains('Best: LVL 14'));
+      expect(msg, contains(GrowthService.playStoreUrl));
+
+      // Milestones avoid even-numbered Level 12+ interstitial rounds
+      expect(GrowthService.isReviewMilestoneLevel(4), false);
+      expect(GrowthService.isReviewMilestoneLevel(5), true);
+      expect(GrowthService.isReviewMilestoneLevel(10), true);
+      expect(GrowthService.isReviewMilestoneLevel(12), false);
+      expect(GrowthService.isReviewMilestoneLevel(15), true);
+      expect(GrowthService.isReviewMilestoneLevel(20), false);
+      expect(GrowthService.isReviewMilestoneLevel(25), true);
+
+      SharedPreferences.setMockInitialValues({});
+      final storage = await StorageService.init();
+
+      int reviewCalls = 0;
+      growth.debugRequestReviewOverride = () async {
+        reviewCalls++;
+        return true;
+      };
+
+      final t0 = DateTime(2026, 12, 30, 18, 0);
+      expect(
+        await growth.requestReviewIfEligible(
+          completedLevel: 4,
+          storage: storage,
+          now: t0,
+        ),
+        false,
+      );
+      expect(reviewCalls, 0);
+
+      // Level 5 triggers review and saves cooldown timestamp
+      expect(
+        await growth.requestReviewIfEligible(
+          completedLevel: 5,
+          storage: storage,
+          now: t0,
+        ),
+        true,
+      );
+      expect(reviewCalls, 1);
+      expect(storage.getLastReviewPromptMs(), t0.millisecondsSinceEpoch);
+
+      // Blocked for 30 days, allowed at day 30
+      expect(
+        await growth.requestReviewIfEligible(
+          completedLevel: 10,
+          storage: storage,
+          now: t0.add(const Duration(days: 29)),
+        ),
+        false,
+      );
+      expect(reviewCalls, 1);
+      expect(
+        await growth.requestReviewIfEligible(
+          completedLevel: 10,
+          storage: storage,
+          now: t0.add(const Duration(days: 30)),
+        ),
+        true,
+      );
+      expect(reviewCalls, 2);
+
+      // Defensive exception safety
+      growth.debugRequestReviewOverride = () async => throw Exception('platform fail');
+      expect(
+        await growth.requestReviewIfEligible(
+          completedLevel: 15,
+          storage: storage,
+          now: t0.add(const Duration(days: 65)),
+        ),
+        false,
+      );
+      growth.debugShareOverride = (_) async => throw Exception('share fail');
+      expect(
+        await growth.shareChallenge(null, level: 5, streak: 5, bestLevel: 5),
+        false,
+      );
     });
   });
 }
