@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:focus_spark/main.dart';
 import 'package:focus_spark/services/ad_service.dart';
 import 'package:focus_spark/services/growth_service.dart';
+import 'package:focus_spark/services/play_games_service.dart';
 import 'package:focus_spark/services/storage_service.dart';
 import 'package:focus_spark/ui/components/spotlight_onboarding_overlay.dart';
 
@@ -347,7 +348,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     });
 
-    testWidgets('WATCH AGAIN replays pattern without losing streak and wrong tap triggers clean replay',
+    testWidgets('REPLAY PATTERN replays pattern without losing streak and wrong tap waits for TAP TO TRY AGAIN',
         (WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({
         StorageService.keyHasActiveGame: true,
@@ -373,9 +374,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 6600));
       expect(find.text('🔄 Tap the pattern in REVERSE order!'), findsOneWidget);
 
-      // Verify Lives HUD is gone and WATCH AGAIN is visible alongside Neon Cyan HINT (FREE)
+      // Verify Lives HUD is gone and REPLAY PATTERN is visible alongside Neon Cyan HINT (FREE)
       expect(find.text('LIVES'), findsNothing);
-      expect(find.text('WATCH AGAIN'), findsOneWidget);
+      expect(find.text('REPLAY PATTERN'), findsOneWidget);
       final reverseHintText = tester.widget<Text>(find.text('HINT (FREE)'));
       expect(reverseHintText.style?.color, const Color(0xFF22D3EE));
 
@@ -388,8 +389,8 @@ void main() {
       await tester.tap(tileFinder('5'));
       await tester.pump(const Duration(milliseconds: 160));
 
-      // Tap WATCH AGAIN: preserves streak 4, skips 2.2s Reverse banner, replays sequence cleanly
-      await tester.tap(find.text('WATCH AGAIN'));
+      // Tap REPLAY PATTERN: preserves streak 4, skips 2.2s Reverse banner, replays sequence cleanly
+      await tester.tap(find.text('REPLAY PATTERN'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('🔄 Watch pattern... Tap in REVERSE order!'), findsOneWidget);
       expect(find.text('4'), findsWidgets); // Streak preserved
@@ -398,23 +399,32 @@ void main() {
       await tester.pump(const Duration(milliseconds: 4500));
       expect(find.text('🔄 Tap the pattern in REVERSE order!'), findsOneWidget);
 
-      // Free replay is now spent: button switches to WATCH (+AD) for rewarded ad replays
-      expect(find.text('WATCH (+AD)'), findsOneWidget);
-      expect(find.text('WATCH AGAIN'), findsNothing);
+      // Free replay is now spent: button switches to REPLAY (+AD) for rewarded ad replays
+      expect(find.text('REPLAY (+AD)'), findsOneWidget);
+      expect(find.text('REPLAY PATTERN'), findsNothing);
 
       // Tap HINT (FREE) cleanly reveals tile & switches to HINT (+AD)
       await tester.tap(find.text('HINT (FREE)'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('HINT (+AD)'), findsOneWidget);
 
-      // Wrong tile tap triggers clean immediate error transition without retry pause
+      // Wrong tile tap shows TRY AGAIN! then waits at TAP TO TRY AGAIN gate until player taps
       await tester.tap(tileFinder('1')); // wrong (expected is '5', index 4)
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('TRY AGAIN! 🔄'), findsOneWidget);
 
-      // Go home cleanly and flush the 1200ms error replay delay
-      await tester.tap(find.byIcon(Icons.home_outlined));
       await tester.pump(const Duration(milliseconds: 1300));
+      expect(find.text('TAP TO TRY AGAIN ⚡'), findsOneWidget);
+      expect(find.text('Missed a step! Tap below when ready to replay.'), findsOneWidget);
+
+      await tester.tap(find.text('TAP TO TRY AGAIN ⚡'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('TAP TO TRY AGAIN ⚡'), findsNothing);
+      expect(find.text('🔄 Watch pattern... Tap in REVERSE order!'), findsOneWidget);
+
+      // Go home cleanly and flush the 2200ms pre-playback delay
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2500));
     });
 
     testWidgets('Spotlight onboarding highlights Grid, Watch Again, and Free Hint on first New Session and replays from How to Play',
@@ -478,10 +488,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump();
 
-      // Step 2: Watch Again button — verify cutout tightly highlights ONLY WATCH AGAIN
-      expect(find.text('STEP 2 OF 3 • WATCH AGAIN'), findsOneWidget);
+      // Step 2: Replay Pattern button — verify cutout tightly highlights ONLY REPLAY PATTERN
+      expect(find.text('STEP 2 OF 3 • REPLAY PATTERN'), findsOneWidget);
       expect(find.text('Forgot the Pattern?'), findsOneWidget);
-      expect(find.text('WATCH AGAIN'), findsOneWidget);
+      expect(find.text('REPLAY PATTERN'), findsOneWidget);
 
       final step2Cutout = (tester
               .widget<CustomPaint>(find.byKey(const ValueKey('spotlight_cutout_paint')))
@@ -489,7 +499,7 @@ void main() {
           .targetRect!;
       final watchBtnRect = tester.getRect(
         find.ancestor(
-          of: find.text('WATCH AGAIN'),
+          of: find.text('REPLAY PATTERN'),
           matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
         ).first,
       );
@@ -578,11 +588,11 @@ void main() {
       await tester.tap(find.text('NEXT'));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pump();
-      expect(find.text('STEP 2 OF 3 • WATCH AGAIN'), findsOneWidget);
+      expect(find.text('STEP 2 OF 3 • REPLAY PATTERN'), findsOneWidget);
 
       await tester.tap(find.text('SKIP'));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('STEP 2 OF 3 • WATCH AGAIN'), findsNothing);
+      expect(find.text('STEP 2 OF 3 • REPLAY PATTERN'), findsNothing);
 
       // Now during active gameplay, minimizing pauses cleanly and RESUME SESSION works
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -659,7 +669,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 2800));
     });
 
-    testWidgets('Pause panel HAPTICS toggle vibrates only when turned ON while SFX and MUSIC do not vibrate',
+    testWidgets('Top HUD HAPTICS toggle vibrates only when turned ON while SFX and MUSIC do not vibrate and Pause panel stays clean',
         (WidgetTester tester) async {
       const audioChannel = MethodChannel('com.focusspark.focus_spark/audio');
       final List<String> audioMethods = <String>[];
@@ -699,27 +709,32 @@ void main() {
       await tester.tap(find.text('PAUSE'));
       await tester.pump(const Duration(milliseconds: 350));
       expect(find.text('SESSION PAUSED'), findsOneWidget);
+      // Duplicate audio toggles removed from Pause panel; Replay button shown instead
+      expect(find.text('MUSIC'), findsNothing);
+      expect(find.text('SFX'), findsNothing);
+      expect(find.text('HAPTICS'), findsNothing);
+      expect(find.byKey(const ValueKey('pause_replay_pattern_btn')), findsOneWidget);
       // Hidden below Level 11 since no break ads appear on Levels 1-10
       expect(find.byKey(const ValueKey('watch_break_ad_free_btn')), findsNothing);
 
       audioMethods.clear();
 
-      // Tapping SFX or MUSIC does not trigger vibration
-      await tester.tap(find.text('SFX'));
+      // Tapping Top HUD SFX or MUSIC does not trigger vibration
+      await tester.tap(find.byTooltip('Mute SFX'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(audioMethods.where((m) => m == 'vibrate'), isEmpty);
 
-      await tester.tap(find.text('MUSIC'));
+      await tester.tap(find.byTooltip('Enable Music'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(audioMethods.where((m) => m == 'vibrate'), isEmpty);
 
-      // Tapping HAPTICS OFF does not vibrate
-      await tester.tap(find.text('HAPTICS'));
+      // Tapping Top HUD HAPTICS OFF does not vibrate
+      await tester.tap(find.byTooltip('Mute Haptics'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(audioMethods.where((m) => m == 'vibrate'), isEmpty);
 
-      // Tapping HAPTICS ON vibrates once to confirm haptics enabled
-      await tester.tap(find.text('HAPTICS'));
+      // Tapping Top HUD HAPTICS ON vibrates once to confirm haptics enabled
+      await tester.tap(find.byTooltip('Enable Haptics'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(audioMethods.where((m) => m == 'vibrate').length, 1);
 
@@ -1147,7 +1162,7 @@ void main() {
     });
 
     testWidgets(
-        'Dismissing WATCH (+AD) early and tapping RESUME SESSION does not replay pattern',
+        'Dismissing REPLAY (+AD) early and tapping RESUME SESSION does not replay pattern',
         (WidgetTester tester) async {
       AdService.instance.resetInterstitialTrackingForTest();
       addTearDown(AdService.instance.resetInterstitialTrackingForTest);
@@ -1193,15 +1208,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 4200));
       expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
 
-      // 1st Watch Again uses the free replay in level
-      await tester.tap(find.text('WATCH AGAIN'));
+      // 1st Replay Pattern uses the free replay in level
+      await tester.tap(find.text('REPLAY PATTERN'));
       await tester.pump(const Duration(milliseconds: 4200));
       expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
-      expect(find.text('WATCH (+AD)'), findsOneWidget);
+      expect(find.text('REPLAY (+AD)'), findsOneWidget);
 
-      // 2nd Watch Again opens rewarded ad, user backs out early without reward
+      // 2nd Replay opens rewarded ad, user backs out early without reward
       grantReward = false;
-      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.tap(find.text('REPLAY (+AD)'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(adRequests, 1);
       expect(find.text('SESSION PAUSED'), findsOneWidget);
@@ -1213,7 +1228,7 @@ void main() {
       expect(find.text('SESSION PAUSED'), findsNothing);
       expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
       expect(find.text('Watch the spark pattern carefully...'), findsNothing);
-      expect(find.text('WATCH (+AD)'), findsOneWidget);
+      expect(find.text('REPLAY (+AD)'), findsOneWidget);
 
       // Let the reminder SnackBar finish cleanly before watching the full ad
       await tester.pump(const Duration(milliseconds: 400));
@@ -1222,7 +1237,7 @@ void main() {
 
       // Watching full ad WITH reward does replay the pattern
       grantReward = true;
-      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.tap(find.text('REPLAY (+AD)'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(adRequests, 2);
       expect(find.text('Watch the full video to claim your reward.'), findsNothing);
@@ -1237,7 +1252,7 @@ void main() {
     });
 
     testWidgets(
-        'Double-tapping WATCH (+AD) while ad load is pending triggers only one ad request',
+        'Double-tapping REPLAY (+AD) while ad load is pending triggers only one ad request',
         (WidgetTester tester) async {
       AdService.instance.resetInterstitialTrackingForTest();
       addTearDown(AdService.instance.resetInterstitialTrackingForTest);
@@ -1278,17 +1293,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 4200));
 
       // Consume free replay first
-      await tester.tap(find.text('WATCH AGAIN'));
+      await tester.tap(find.text('REPLAY PATTERN'));
       await tester.pump(const Duration(milliseconds: 4200));
-      expect(find.text('WATCH (+AD)'), findsOneWidget);
+      expect(find.text('REPLAY (+AD)'), findsOneWidget);
 
       // First tap starts pending ad load
-      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.tap(find.text('REPLAY (+AD)'));
       await tester.pump();
       expect(adRequests, 1);
 
       // Second tap while ad is still pending must be ignored by _isAdActive guard
-      await tester.tap(find.text('WATCH (+AD)'), warnIfMissed: false);
+      await tester.tap(find.text('REPLAY (+AD)'), warnIfMissed: false);
       await tester.pump();
       expect(adRequests, 1);
 
@@ -1311,7 +1326,7 @@ void main() {
         onDismissed?.call();
         return true;
       };
-      await tester.tap(find.text('WATCH (+AD)'));
+      await tester.tap(find.text('REPLAY (+AD)'));
       await tester.pump();
       expect(adRequests, 2);
 
@@ -1320,6 +1335,263 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.byIcon(Icons.home_outlined));
       await tester.pump(const Duration(milliseconds: 2800));
+    });
+
+    testWidgets(
+        'Going HOME mid-round and tapping CONTINUE opens SESSION PAUSED with progress and single free REPLAY PATTERN before REPLAY (+AD)',
+        (WidgetTester tester) async {
+      AdService.instance.resetInterstitialTrackingForTest();
+      addTearDown(AdService.instance.resetInterstitialTrackingForTest);
+
+      int adRequests = 0;
+      AdService.instance.debugShowRewardedAdOverride = ({
+        required Function(RewardItem reward) onUserEarnedReward,
+        VoidCallback? onDismissed,
+      }) async {
+        adRequests++;
+        await onUserEarnedReward(RewardItem(1, 'replay_pattern'));
+        onDismissed?.call();
+        return true;
+      };
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 4,
+        StorageService.keyCurrentStreak: 3,
+        StorageService.keyCurrentSequence: '0,1,2,3',
+        StorageService.keyHighScore: 3,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 4200));
+
+      // Enter 3 of 4 tiles before going Home
+      for (final label in ['1', '2', '3']) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('CONTINUE (LVL 4)'), findsOneWidget);
+
+      // Returning via CONTINUE opens SESSION PAUSED showing 3/4 progress and REPLAY PATTERN
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+      expect(find.text('PROGRESS'), findsOneWidget);
+      expect(find.text('3/4'), findsOneWidget);
+      expect(find.byKey(const ValueKey('pause_replay_pattern_btn')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pause_replay_pattern_btn')),
+          matching: find.text('REPLAY PATTERN'),
+        ),
+        findsOneWidget,
+      );
+
+      // Tapping REPLAY PATTERN from Pause uses the 1 free replay and restarts input from 0/4
+      await tester.tap(find.byKey(const ValueKey('pause_replay_pattern_btn')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Watch the spark pattern carefully...'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 4200));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+
+      // Enter 2 tiles, go Home again, and return via CONTINUE
+      for (final label in ['1', '2']) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(find.text('SESSION PAUSED'), findsOneWidget);
+      expect(find.text('2/4'), findsOneWidget);
+      // 2nd time around: free replay is already spent so Pause panel shows REPLAY (+AD)
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pause_replay_pattern_btn')),
+          matching: find.text('REPLAY (+AD)'),
+        ),
+        findsOneWidget,
+      );
+
+      // Tapping RESUME SESSION resumes at 2/4 without replaying pattern or needing ad
+      await tester.tap(find.text('RESUME SESSION'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Now replicate the pattern from memory.'), findsOneWidget);
+      expect(adRequests, 0);
+
+      for (final label in ['3', '4']) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('LEVEL 4 COMPLETED!'), findsOneWidget);
+
+      await tester.tap(find.text('MAIN MENU'));
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets(
+        'Closing and reopening app on same level preserves spent REPLAY PATTERN and HINT (FREE) until next level',
+        (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 4,
+        StorageService.keyCurrentStreak: 3,
+        StorageService.keyCurrentSequence: '0,1,2,3',
+        StorageService.keyHighScore: 3,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      // 1st app launch: consume both REPLAY PATTERN and HINT (FREE) on Level 4
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 4200));
+
+      await tester.tap(find.text('REPLAY PATTERN'));
+      await tester.pump(const Duration(milliseconds: 4200));
+      expect(find.text('REPLAY (+AD)'), findsOneWidget);
+
+      await tester.tap(find.text('HINT (FREE)'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('HINT (+AD)'), findsOneWidget);
+
+      // Simulate full app close & cold reopen keeping the same SharedPreferences
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('CONTINUE (LVL 4)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pump(const Duration(milliseconds: 4200));
+
+      // On reopen of same Level 4, spent free replay & free hint remain in (+AD) mode
+      expect(find.text('REPLAY PATTERN'), findsNothing);
+      expect(find.text('REPLAY (+AD)'), findsOneWidget);
+      expect(find.text('HINT (FREE)'), findsNothing);
+      expect(find.text('HINT (+AD)'), findsOneWidget);
+
+      // Completing Level 4 resets free replay & free hint for Level 5
+      for (final label in ['1', '2', '3', '4']) {
+        await tester.tap(find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(label),
+        ));
+        await tester.pump(const Duration(milliseconds: 120));
+      }
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('LEVEL 4 COMPLETED!'), findsOneWidget);
+
+      final storage = await StorageService.init();
+      expect(storage.getCurrentLevel(), 5);
+      expect(storage.getCurrentFreeHintsRemaining(), 1);
+      expect(storage.getCurrentFreeReplaysRemaining(), 1);
+
+      await tester.tap(find.text('MAIN MENU'));
+      await tester.pump(const Duration(milliseconds: 200));
+    });
+
+    testWidgets(
+        'Theme dots are hidden in Reverse Mode and rapid Leaderboard taps open leaderboard only once',
+        (WidgetTester tester) async {
+      PlayGamesService.resetForTest();
+      addTearDown(PlayGamesService.resetForTest);
+
+      int leaderboardOpenCalls = 0;
+      Completer<LeaderboardOpenResult> pendingOpen =
+          Completer<LeaderboardOpenResult>();
+      PlayGamesService.debugShowLeaderboardOverride = ({bool skipSignIn = false}) {
+        leaderboardOpenCalls++;
+        return pendingOpen.future;
+      };
+
+      SharedPreferences.setMockInitialValues({
+        StorageService.keyHasActiveGame: true,
+        StorageService.keyCurrentLevel: 5,
+        StorageService.keyCurrentStreak: 4,
+        StorageService.keyCurrentSequence: '0,1,2,3,4',
+        StorageService.keyHighScore: 4,
+        StorageService.keySeenTutorial: true,
+        StorageService.keySeenSpotlightOnboarding: true,
+        StorageService.keySfxMuted: true,
+        StorageService.keyMusicMuted: true,
+        StorageService.keyHapticsMuted: true,
+      });
+
+      await tester.pumpWidget(const FocusSparkApp());
+      await tester.pump(const Duration(milliseconds: 2800));
+      await tester.pump(const Duration(milliseconds: 3300));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Home screen shows the 3 theme dots
+      expect(find.byKey(const ValueKey('theme_dots_row')), findsOneWidget);
+
+      // Tapping Leaderboard 3 times while slow open is pending calls showLeaderboard ONLY once
+      final leaderboardBtn = find.byTooltip('Hall of Fame Leaderboard');
+      await tester.tap(leaderboardBtn);
+      await tester.pump();
+      await tester.tap(leaderboardBtn);
+      await tester.pump();
+      await tester.tap(leaderboardBtn);
+      await tester.pump();
+      expect(leaderboardOpenCalls, 1);
+
+      // Once finished, Leaderboard can be opened cleanly again
+      pendingOpen.complete(const LeaderboardOpenResult(opened: true));
+      await tester.pump();
+      pendingOpen = Completer<LeaderboardOpenResult>();
+      await tester.tap(leaderboardBtn);
+      await tester.pump();
+      expect(leaderboardOpenCalls, 2);
+      pendingOpen.complete(const LeaderboardOpenResult(opened: true));
+      await tester.pump();
+
+      // Enter Reverse Mode (Level 5): 3 theme dots must be hidden
+      await tester.tap(find.text('CONTINUE (LVL 5)'));
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.byKey(const ValueKey('theme_dots_row')), findsNothing);
+
+      // Clean up pending timers on home transition
+      await tester.tap(find.byIcon(Icons.home_outlined));
+      await tester.pump(const Duration(milliseconds: 2500));
+      expect(find.byKey(const ValueKey('theme_dots_row')), findsOneWidget);
     });
   });
 }

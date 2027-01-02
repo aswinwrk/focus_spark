@@ -122,6 +122,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   // Track the current playback session ID to cancel outdated async loops
   int _playbackSessionId = 0;
   GameState? _stateBeforePause;
+  GameState? _inSessionHomeResumeState;
+  bool _isWaitingForTryAgain = false;
   bool _isConfirmingRestart = false;
   bool _isAdvancingLevel = false;
 
@@ -205,6 +207,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
 
   // Google Play Games multi-account sync coordination
   Future<bool>? _activeSyncFuture;
+  bool _isOpeningLeaderboard = false;
 
   @override
   void initState() {
@@ -516,6 +519,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           _hasSavedSession = true;
           _level = savedLevel > 0 ? savedLevel : 1;
           _currentStreak = savedStreak;
+          _freeHintsRemainingInLevel =
+              _storageService!.getCurrentFreeHintsRemaining();
+          _freeReplaysRemainingInLevel =
+              _storageService!.getCurrentFreeReplaysRemaining();
           _sequence.clear();
           _sequence.addAll(loadedSequence);
           final int loadedLen = _sequence.length;
@@ -527,6 +534,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           _hasSavedSession = false;
           _level = 1;
           _currentStreak = 0;
+          _freeHintsRemainingInLevel = 1;
+          _freeReplaysRemainingInLevel = 1;
           _sequence.clear();
         }
       }
@@ -567,6 +576,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         level: _level,
         streak: _currentStreak,
         sequence: _sequence,
+        freeHintsRemaining: _freeHintsRemainingInLevel,
+        freeReplaysRemaining: _freeReplaysRemainingInLevel,
       );
     }
     if (needsHighScoreSave) {
@@ -584,6 +595,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         level: _level,
         streak: _currentStreak,
         sequence: _sequence,
+        freeHintsRemaining: _freeHintsRemainingInLevel,
+        freeReplaysRemaining: _freeReplaysRemainingInLevel,
       );
     }
     if (!_hasSavedSession && _sequence.isNotEmpty) {
@@ -1098,17 +1111,20 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     });
 
     if (confirmed == true) {
+      _inSessionHomeResumeState = null;
+      _isWaitingForTryAgain = false;
       _startSession();
     } else {
       // User cancelled restart dialog - resume previous game state
       if (previousState == GameState.playback) {
+        final bool resumeTryAgainGate =
+            _isWaitingForTryAgain && !_isTutorialWaitingForTap;
         setState(() {
           _gameState = GameState.playback;
-          _playerInput.clear();
           _tileEntryScales = List.filled(9, 1.0);
           _syncSequenceLengthToLevel();
         });
-        if (!_isTutorialWaitingForTap) {
+        if (!_isTutorialWaitingForTap && !resumeTryAgainGate) {
           _runPlayback();
         }
       } else if (previousState == GameState.playerInput) {
@@ -1133,11 +1149,11 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           _syncSequenceLengthToLevel();
           if (_isVisualTutorialActive && _level <= 2) {
             _isTutorialWaitingForTap = true;
+            _isWaitingForTryAgain = false;
+          } else {
+            _isWaitingForTryAgain = true;
           }
         });
-        if (!_isTutorialWaitingForTap) {
-          _runPlayback();
-        }
       } else {
         setState(() {
           _gameState = previousState;
@@ -1163,6 +1179,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         }
         _gameState = GameState.playback;
         _stateBeforePause = null;
+        _inSessionHomeResumeState = null;
+        _isWaitingForTryAgain = false;
         _isAdvancingLevel = false;
         _isTutorialWaitingForTap = false;
         _activePlaybackTile = null;
@@ -1230,6 +1248,35 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     final currentSession = _playbackSessionId;
     HapticFeedback.mediumImpact();
 
+    if (_inSessionHomeResumeState == GameState.playerInput) {
+      _inSessionHomeResumeState = null;
+      setState(() {
+        if (!_hasSeenTutorial) {
+          _hasSeenTutorial = true;
+          _showTutorialCard = false;
+          _storageService?.setSeenTutorial(true);
+        }
+        _syncSequenceLengthToLevel();
+        _gameState = GameState.paused;
+        _stateBeforePause = GameState.playerInput;
+        _isAdvancingLevel = false;
+        _isTutorialWaitingForTap = false;
+        _isWaitingForTryAgain = false;
+        _activePlaybackTile = null;
+        _showReverseAnnouncementOverlay = false;
+        _correctErrorTile = null;
+        _cancelTapFlash();
+        _activeTapTile = null;
+        _showSessionSummary = false;
+        _showHintCoachTip = false;
+        _isHintNudged = false;
+        _tileEntryScales = List.filled(9, 1.0);
+      });
+      AudioService.instance.setAmbientVolume(0.18);
+      return;
+    }
+
+    _inSessionHomeResumeState = null;
     bool needsRepairedSave = false;
 
     setState(() {
@@ -1242,6 +1289,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _stateBeforePause = null;
       _isAdvancingLevel = false;
       _isTutorialWaitingForTap = false;
+      _isWaitingForTryAgain = false;
       _activePlaybackTile = null;
       _showReverseAnnouncementOverlay = false;
       _correctErrorTile = null;
@@ -1249,8 +1297,6 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _activeTapTile = null;
       _playerInput.clear();
       _showSessionSummary = false;
-      _freeHintsRemainingInLevel = 1;
-      _freeReplaysRemainingInLevel = 1;
       _hintedTile = null;
       _showHintCoachTip = false;
       _isHintNudged = false;
@@ -1400,17 +1446,16 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _cancelInputTimer();
         _handleTimeout();
       } else {
-        // Nudge players toward the Free Hint button if they hesitate > 4.5s or time drops below 45%
+        // Nudge players toward Replay / Hint (or their +AD upgrades) if they hesitate > 4.5s or time drops below 45%
         final bool idleOrLowTime =
             (_elapsedInputTime - _lastInputElapsedTime >= 4.5) || pct <= 0.45;
         if (idleOrLowTime &&
-            _freeHintsRemainingInLevel > 0 &&
             !_isVisualTutorialActive &&
             _hintedTile == null &&
             !_isHintNudged) {
           setState(() {
             _isHintNudged = true;
-            if (!_hasSeenHintTip) {
+            if (!_hasSeenHintTip && _freeHintsRemainingInLevel > 0) {
               _showHintCoachTip = true;
             }
           });
@@ -1458,11 +1503,11 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           _syncSequenceLengthToLevel();
           if (_isVisualTutorialActive && _level <= 2) {
             _isTutorialWaitingForTap = true;
+            _isWaitingForTryAgain = false;
+          } else {
+            _isWaitingForTryAgain = true;
           }
         });
-        if (!_isTutorialWaitingForTap) {
-          _runPlayback();
-        }
       }
     });
   }
@@ -1514,7 +1559,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       HapticFeedback.selectionClick();
       if (resumeTarget == GameState.playerInput) {
         _startInputTimer(resumeRemaining: true);
-      } else if (!_isTutorialWaitingForTap) {
+      } else if (!_isTutorialWaitingForTap && !_isWaitingForTryAgain) {
         _runPlayback();
       }
     }
@@ -1552,6 +1597,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
         _showHintCoachTip = false;
         _isHintNudged = false;
       });
+      _saveGameProgress();
       _triggerHint();
     } else {
       setState(() {
@@ -1613,6 +1659,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     _cancelInputTimer();
     HapticFeedback.mediumImpact();
     final int requestSessionId = _playbackSessionId;
+    final GameState initialGameState = _gameState;
 
     bool shown = false;
     try {
@@ -1641,10 +1688,11 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     if (shown) return;
 
     // Ad is not available (e.g. device is offline). Only show the offline prompt
-    // if the player is still in the same active input round (has not gone Home/Paused).
+    // if the player is still in the same state (active input or paused round).
     if (!mounted ||
         _playbackSessionId != requestSessionId ||
-        _gameState != GameState.playerInput) {
+        _gameState != initialGameState ||
+        (_gameState != GameState.playerInput && _gameState != GameState.paused)) {
       return;
     }
 
@@ -1745,11 +1793,21 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     _playbackSessionId++; // Cancel any active async playback loops
     _syncSequenceLengthToLevel();
 
+    GameState? homeResumeState;
+    if (_gameState == GameState.paused) {
+      homeResumeState = _stateBeforePause;
+    } else if (_gameState == GameState.playerInput ||
+        _gameState == GameState.playback) {
+      homeResumeState = _gameState;
+    }
+
     setState(() {
+      _inSessionHomeResumeState = homeResumeState;
       _gameState = GameState.startScreen;
       _stateBeforePause = null;
       _isAdvancingLevel = false;
       _isTutorialWaitingForTap = false;
+      _isWaitingForTryAgain = false;
       _activePlaybackTile = null;
       _showReverseAnnouncementOverlay = false;
       _correctErrorTile = null;
@@ -1757,11 +1815,16 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       _spotlightStepIndex = 0;
       _cancelTapFlash();
       _activeTapTile = null;
-      _hintedTile = null;
       _showHintCoachTip = false;
       _isHintNudged = false;
       _tileEntryScales = List.filled(9, 1.0);
-      _inputTimerPercentage = 1.0;
+      if (homeResumeState != GameState.playerInput) {
+        _hintedTile = null;
+        _inputTimerPercentage = 1.0;
+      }
+      if (_sequence.isNotEmpty) {
+        _hasSavedSession = true;
+      }
     });
     AudioService.instance.setAmbientVolume(0.35);
     HapticFeedback.selectionClick();
@@ -1845,8 +1908,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     _cancelTapFlash();
     _playbackSessionId++;
     _stateBeforePause = null;
+    _inSessionHomeResumeState = null;
     setState(() {
       _gameState = GameState.playback;
+      _isWaitingForTryAgain = false;
       _activePlaybackTile = null;
       _activeTapTile = null;
       _hintedTile = null;
@@ -1859,13 +1924,28 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     _runPlayback(skipReverseAnnouncement: true);
   }
 
-  void _onWatchAgainPressed(GameTheme theme) {
-    if (_gameState != GameState.playerInput || _isAdActive) return;
+  void _startTryAgainPlayback() {
+    if (_gameState != GameState.playback || !_isWaitingForTryAgain) return;
+    setState(() {
+      _isWaitingForTryAgain = false;
+    });
+    HapticFeedback.selectionClick();
+    _runPlayback();
+  }
+
+  void _onWatchAgainPressed(GameTheme theme, {bool allowFromPause = false}) {
+    if (_isAdActive) return;
+    final bool canReplayNow = _gameState == GameState.playerInput ||
+        (allowFromPause &&
+            _gameState == GameState.paused &&
+            _stateBeforePause == GameState.playerInput);
+    if (!canReplayNow) return;
 
     if (_freeReplaysRemainingInLevel > 0) {
       setState(() {
         _freeReplaysRemainingInLevel--;
       });
+      _saveGameProgress();
       _startWatchAgainPlayback();
     } else {
       _playDirectRewardedAd(
@@ -1929,6 +2009,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
           _syncSequenceLengthToLevel();
           _freeHintsRemainingInLevel = 1;
           _freeReplaysRemainingInLevel = 1;
+          _inSessionHomeResumeState = null;
+          _isWaitingForTryAgain = false;
           if (completedLevel > _sessionMaxLevel) _sessionMaxLevel = completedLevel;
           if (_currentStreak > _sessionMaxStreak) _sessionMaxStreak = _currentStreak;
           if (completedLevel > _highScore) {
@@ -2016,11 +2098,11 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
             _syncSequenceLengthToLevel();
             if (_isVisualTutorialActive && _level <= 2) {
               _isTutorialWaitingForTap = true;
+              _isWaitingForTryAgain = false;
+            } else {
+              _isWaitingForTryAgain = true;
             }
           });
-          if (!_isTutorialWaitingForTap) {
-            _runPlayback();
-          }
         }
       });
     }
@@ -2033,6 +2115,9 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       case GameState.startScreen:
         return 'Clear your mind. Tap Start to begin.';
       case GameState.playback:
+        if (_isWaitingForTryAgain) {
+          return 'Missed a step! Tap below when ready to replay.';
+        }
         return isReverse
             ? '🔄 Watch pattern... Tap in REVERSE order!'
             : 'Watch the spark pattern carefully...';
@@ -3070,12 +3155,24 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                                   Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
                                   const SizedBox(width: 8),
                                   _buildHUDItem('BEST', 'LVL $_highScore', theme, fontSize: 11.0),
+                                  if (_stateBeforePause == GameState.playerInput) ...[
+                                    const SizedBox(width: 8),
+                                    Container(height: 18, width: 1, color: theme.panelBorder.withValues(alpha: 0.3)),
+                                    const SizedBox(width: 8),
+                                    _buildHUDItem(
+                                      'PROGRESS',
+                                      '${_playerInput.length}/${_sequence.length}',
+                                      theme,
+                                      valueColor: const Color(0xFF38BDF8),
+                                      fontSize: 11.0,
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
                           ),
 
-                          const SizedBox(height: 14),
+                          const SizedBox(height: 12),
 
                           // Primary Action Button: RESUME SESSION
                           SizedBox(
@@ -3107,40 +3204,13 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                             ),
                           ),
 
-                          const SizedBox(height: 10),
-
-                          // Quick Audio Settings Bar
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _buildPauseQuickToggle(
-                                  icon: _isMusicMuted ? Icons.music_off_rounded : Icons.music_note_rounded,
-                                  label: 'MUSIC',
-                                  isActive: !_isMusicMuted,
-                                  onTap: _toggleMusic,
-                                  theme: theme,
-                                ),
-                                const SizedBox(width: 8),
-                                _buildPauseQuickToggle(
-                                  icon: _isSfxMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
-                                  label: 'SFX',
-                                  isActive: !_isSfxMuted,
-                                  onTap: _toggleSfx,
-                                  theme: theme,
-                                ),
-                                const SizedBox(width: 8),
-                                _buildPauseQuickToggle(
-                                  icon: _isHapticsMuted ? Icons.vibration_rounded : Icons.vibration_rounded,
-                                  label: 'HAPTICS',
-                                  isActive: !_isHapticsMuted,
-                                  onTap: _toggleHaptics,
-                                  theme: theme,
-                                ),
-                              ],
+                          if (_stateBeforePause == GameState.playerInput) ...[
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: _buildPauseReplayButton(theme),
                             ),
-                          ),
+                          ],
 
                           if (_level >= 11 ||
                               AdService.instance.isInterstitialFreeActive()) ...[
@@ -3279,38 +3349,252 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
     );
   }
 
-  Widget _buildPauseQuickToggle({
-    required IconData icon,
-    required String label,
-    required bool isActive,
-    required VoidCallback onTap,
-    required GameTheme theme,
-  }) {
-    final color = isActive ? theme.accentColor : theme.textPrimary.withValues(alpha: 0.35);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: isActive ? theme.accentColor.withValues(alpha: 0.15) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isActive ? theme.accentColor.withValues(alpha: 0.4) : theme.panelBorder.withValues(alpha: 0.3),
+  Widget _buildPauseReplayButton(GameTheme theme) {
+    final bool hasFreeReplay = _freeReplaysRemainingInLevel > 0;
+    final Color accent =
+        hasFreeReplay ? const Color(0xFF38BDF8) : const Color(0xFFF59E0B);
+    return AnimatedBuilder(
+      animation: _tutorialHandController,
+      builder: (context, child) {
+        final double pulseVal = _isAdActive ? 0.0 : _tutorialHandController.value;
+        return Container(
+          decoration: _isAdActive
+              ? null
+              : BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.16 + pulseVal * 0.16),
+                      blurRadius: 8 + pulseVal * 4,
+                      spreadRadius: 0.5,
+                    ),
+                  ],
+                ),
+          child: child,
+        );
+      },
+      child: ElevatedButton.icon(
+        key: const ValueKey('pause_replay_pattern_btn'),
+        onPressed: _isAdActive
+            ? null
+            : () => _onWatchAgainPressed(theme, allowFromPause: true),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: accent.withValues(alpha: 0.20),
+          foregroundColor: theme.textPrimary,
+          disabledBackgroundColor: theme.tileDefault.withValues(alpha: 0.4),
+          disabledForegroundColor: theme.textPrimary.withValues(alpha: 0.3),
+          side: BorderSide(color: accent.withValues(alpha: 0.65), width: 1.2),
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
           ),
         ),
+        icon: Icon(
+          hasFreeReplay ? Icons.replay_rounded : Icons.ondemand_video_rounded,
+          size: 16,
+          color: accent,
+        ),
+        label: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            hasFreeReplay ? 'REPLAY PATTERN' : 'REPLAY (+AD)',
+            style: GoogleFonts.exo2(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1.0,
+              color: accent,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Shared glowing control button for HINT and REPLAY actions.
+  Widget _buildHelpActionButton({
+    Key? buttonKey,
+    required VoidCallback? onPressed,
+    required bool isActiveForGlow,
+    required bool shouldBoostGlow,
+    required bool isFree,
+    required Color accentColor,
+    required IconData icon,
+    required String label,
+    required GameTheme theme,
+  }) {
+    return AnimatedBuilder(
+      animation: _tutorialHandController,
+      builder: (context, child) {
+        final double pulseVal =
+            isActiveForGlow ? _tutorialHandController.value : 0.0;
+        final double scale = shouldBoostGlow
+            ? 1.0 + (pulseVal * 0.055)
+            : (isActiveForGlow ? 1.0 + (pulseVal * 0.02) : 1.0);
+        final double glowAlpha = shouldBoostGlow
+            ? (0.42 + pulseVal * 0.40)
+            : (isFree ? (0.14 + pulseVal * 0.14) : (0.16 + pulseVal * 0.16));
+        return Transform.scale(
+          scale: scale,
+          child: Container(
+            decoration: isActiveForGlow
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    boxShadow: [
+                      BoxShadow(
+                        color: accentColor.withValues(alpha: glowAlpha),
+                        blurRadius: shouldBoostGlow
+                            ? (14 + pulseVal * 8)
+                            : (7 + pulseVal * 3),
+                        spreadRadius: shouldBoostGlow ? 1.2 : 0.3,
+                      ),
+                    ],
+                  )
+                : null,
+            child: child,
+          ),
+        );
+      },
+      child: ElevatedButton.icon(
+        key: buttonKey,
+        onPressed: onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: accentColor.withValues(alpha: isFree ? 0.22 : 0.20),
+          foregroundColor: theme.textPrimary,
+          disabledBackgroundColor: theme.tileDefault.withValues(alpha: 0.4),
+          disabledForegroundColor: theme.textPrimary.withValues(alpha: 0.3),
+          side: BorderSide(
+            color: accentColor.withValues(
+              alpha: isActiveForGlow
+                  ? (shouldBoostGlow ? 0.95 : 0.72)
+                  : 0.45,
+            ),
+            width: (isActiveForGlow && shouldBoostGlow) ? 1.7 : 1.1,
+          ),
+          elevation: 0,
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        icon: Icon(icon, size: 15, color: accentColor),
+        label: Text(
+          label,
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 10.5,
+            letterSpacing: 0.6,
+            color: accentColor,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTryAgainControlsRow(GameTheme theme) {
+    final Color accentColor = theme.tileActiveGlow;
+    return Center(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 12, color: color),
+            AnimatedBuilder(
+              animation: _tutorialHandController,
+              builder: (context, child) {
+                final double t = _tutorialHandController.value;
+                final double smoothPulse = 0.5 - 0.5 * math.cos(t * math.pi);
+                return Transform.scale(
+                  scale: 1.0 + (smoothPulse * 0.04),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: [
+                        BoxShadow(
+                          color: accentColor.withValues(
+                              alpha: 0.32 + (smoothPulse * 0.48)),
+                          blurRadius: 14 + (smoothPulse * 10),
+                          spreadRadius: 1 + (smoothPulse * 2.5),
+                        ),
+                      ],
+                    ),
+                    child: ElevatedButton.icon(
+                      onPressed: _startTryAgainPlayback,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: accentColor,
+                        foregroundColor: Colors.black87,
+                        elevation: 6,
+                        shadowColor: accentColor.withValues(alpha: 0.7),
+                        side: BorderSide(
+                          color: Colors.white
+                              .withValues(alpha: 0.35 + (smoothPulse * 0.5)),
+                          width: 1.4,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 13, vertical: 9),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: Text(
+                        'TAP TO TRY AGAIN ⚡',
+                        style: GoogleFonts.exo2(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.9,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: () => _confirmAndRestartSession(theme),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                'RESTART',
+                style: TextStyle(
+                  color: theme.textPrimary.withValues(alpha: 0.55),
+                  fontWeight: FontWeight.w600,
+                  fontSize: 11,
+                  letterSpacing: 0.9,
+                ),
+              ),
+            ),
             const SizedBox(width: 4),
-            Text(
-              label,
-              style: GoogleFonts.exo2(
-                fontSize: 9.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.8,
-                color: color,
+            ElevatedButton.icon(
+              onPressed: _togglePause,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: theme.accentColor.withValues(alpha: 0.22),
+                foregroundColor: theme.textPrimary,
+                side: BorderSide(color: theme.accentColor.withValues(alpha: 0.45)),
+                elevation: 0,
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.pause_rounded, size: 16),
+              label: const Text(
+                'PAUSE',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 10.5,
+                  letterSpacing: 0.7,
+                ),
               ),
             ),
           ],
@@ -3629,10 +3913,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                           theme: theme,
                           tooltip: _isHapticsMuted ? 'Enable Haptics' : 'Mute Haptics',
                         ),
-                        const SizedBox(width: 4),
 
                         // 3. How to Play Icon (Home Screen Only)
                         if (isStart) ...[
+                          const SizedBox(width: 4),
                           _buildIconToggle(
                             icon: Icons.help_outline_rounded,
                             isActive: false,
@@ -3640,17 +3924,20 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                             theme: theme,
                             tooltip: 'How to Play',
                           ),
-                          const SizedBox(width: 4),
                         ],
 
-                        // 5. Theme Dots (Cosmic Indigo, Sage Calm, Midnight Cyber)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: List.generate(
-                            _themes.length,
-                            (i) => _buildThemeDot(i, theme),
+                        // 5. Theme Dots (hidden in Reverse Mode since Reverse Mode uses its fixed purple theme)
+                        if (!isReverseActive) ...[
+                          const SizedBox(width: 4),
+                          Row(
+                            key: const ValueKey('theme_dots_row'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: List.generate(
+                              _themes.length,
+                              (i) => _buildThemeDot(i, theme),
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                   ),
@@ -3868,6 +4155,8 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                     // ── Controls Row / Tutorial Guidance ───────────────────────
                     if (isGameActive && _isVisualTutorialActive && _level <= 2 && !_isSpotlightOnboardingActive) ...[
                       _buildBottomTutorialCard(theme),
+                    ] else if (isGameActive && _isWaitingForTryAgain && _gameState == GameState.playback && !_isSpotlightOnboardingActive) ...[
+                      _buildTryAgainControlsRow(theme),
                     ] else ...[
                       // ── Controls Row ────────────────────────────────────────
                       Center(
@@ -3878,153 +4167,71 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               if (isGameActive) ...[
-                                AnimatedBuilder(
-                                  animation: _tutorialHandController,
-                                  builder: (context, child) {
-                                    final bool hasFreeHintReady =
+                                Builder(
+                                  builder: (context) {
+                                    final bool isInputActive =
                                         _gameState == GameState.playerInput &&
-                                        !_isAdActive &&
+                                            !_isAdActive;
+                                    final int remainingTiles = math.max(
+                                        0, _sequence.length - _playerInput.length);
+                                    final bool hasFreeHint =
                                         _freeHintsRemainingInLevel > 0;
-                                    final bool shouldBoostPulse =
-                                        hasFreeHintReady && _isHintNudged;
-                                    final double pulseVal =
-                                        hasFreeHintReady ? _tutorialHandController.value : 0.0;
-                                    return Transform.scale(
-                                      scale: shouldBoostPulse
-                                          ? 1.0 + (pulseVal * 0.06)
-                                          : (hasFreeHintReady ? 1.0 + (pulseVal * 0.025) : 1.0),
-                                      child: Container(
-                                        decoration: hasFreeHintReady
-                                            ? BoxDecoration(
-                                                borderRadius: BorderRadius.circular(12),
-                                                boxShadow: [
-                                                  BoxShadow(
-                                                    color: freeHintColor.withValues(
-                                                      alpha: shouldBoostPulse
-                                                          ? (0.45 + pulseVal * 0.45)
-                                                          : (0.28 + pulseVal * 0.32),
-                                                    ),
-                                                    blurRadius: shouldBoostPulse
-                                                        ? (14 + pulseVal * 10)
-                                                        : (10 + pulseVal * 6),
-                                                    spreadRadius: shouldBoostPulse ? 1.5 : 0.5,
-                                                  ),
-                                                ],
-                                              )
-                                            : null,
-                                        child: child,
-                                      ),
+                                    final bool hasFreeReplay =
+                                        _freeReplaysRemainingInLevel > 0;
+                                    final Color hintAccent = hasFreeHint
+                                        ? freeHintColor
+                                        : const Color(0xFFF59E0B);
+                                    final Color replayAccent = hasFreeReplay
+                                        ? const Color(0xFF38BDF8)
+                                        : const Color(0xFFF59E0B);
+                                    final bool boostHint = isInputActive &&
+                                        _isHintNudged &&
+                                        (remainingTiles <= 1 || !hasFreeReplay);
+                                    final bool boostReplay = isInputActive &&
+                                        _isHintNudged &&
+                                        remainingTiles > 1;
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _buildHelpActionButton(
+                                          buttonKey: _hintSpotlightKey,
+                                          onPressed: !isInputActive
+                                              ? null
+                                              : () => _onHintPressed(theme),
+                                          isActiveForGlow: isInputActive,
+                                          shouldBoostGlow: boostHint,
+                                          isFree: hasFreeHint,
+                                          accentColor: hintAccent,
+                                          icon: hasFreeHint
+                                              ? Icons.lightbulb_outline_rounded
+                                              : Icons.ondemand_video_rounded,
+                                          label: hasFreeHint
+                                              ? 'HINT (FREE)'
+                                              : 'HINT (+AD)',
+                                          theme: theme,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        _buildHelpActionButton(
+                                          buttonKey: _watchAgainSpotlightKey,
+                                          onPressed: !isInputActive
+                                              ? null
+                                              : () =>
+                                                  _onWatchAgainPressed(theme),
+                                          isActiveForGlow: isInputActive,
+                                          shouldBoostGlow: boostReplay,
+                                          isFree: hasFreeReplay,
+                                          accentColor: replayAccent,
+                                          icon: hasFreeReplay
+                                              ? Icons.replay_rounded
+                                              : Icons.ondemand_video_rounded,
+                                          label: hasFreeReplay
+                                              ? 'REPLAY PATTERN'
+                                              : 'REPLAY (+AD)',
+                                          theme: theme,
+                                        ),
+                                      ],
                                     );
                                   },
-                                  child: ElevatedButton.icon(
-                                    key: _hintSpotlightKey,
-                                    onPressed: (_gameState != GameState.playerInput || _isAdActive)
-                                        ? null
-                                        : () => _onHintPressed(theme),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: _freeHintsRemainingInLevel > 0
-                                          ? freeHintColor.withValues(alpha: 0.22)
-                                          : const Color(0xFFF59E0B).withValues(alpha: 0.22),
-                                      foregroundColor: theme.textPrimary,
-                                      disabledBackgroundColor:
-                                          theme.tileDefault.withValues(alpha: 0.4),
-                                      disabledForegroundColor:
-                                          theme.textPrimary.withValues(alpha: 0.3),
-                                      side: BorderSide(
-                                        color: _freeHintsRemainingInLevel > 0
-                                            ? freeHintColor.withValues(
-                                                alpha: _gameState == GameState.playerInput
-                                                    ? (_isHintNudged ? 0.95 : 0.78)
-                                                    : 0.45,
-                                              )
-                                            : const Color(0xFFF59E0B).withValues(alpha: 0.6),
-                                        width: (_gameState == GameState.playerInput &&
-                                                _freeHintsRemainingInLevel > 0)
-                                            ? (_isHintNudged ? 1.8 : 1.3)
-                                            : 1.0,
-                                      ),
-                                      elevation: 0,
-                                      minimumSize: Size.zero,
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 9, vertical: 8),
-                                      shape: RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.circular(12)),
-                                    ),
-                                    icon: Icon(
-                                      _freeHintsRemainingInLevel > 0
-                                          ? Icons.lightbulb_outline_rounded
-                                          : Icons.ondemand_video_rounded,
-                                      size: 15,
-                                      color: _freeHintsRemainingInLevel > 0
-                                          ? freeHintColor
-                                          : const Color(0xFFF59E0B),
-                                    ),
-                                    label: Text(
-                                      _freeHintsRemainingInLevel > 0 ? 'HINT (FREE)' : 'HINT (+AD)',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 10.5,
-                                        letterSpacing: 0.6,
-                                        color: _freeHintsRemainingInLevel > 0
-                                            ? freeHintColor
-                                            : const Color(0xFFF59E0B),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                ElevatedButton.icon(
-                                  key: _watchAgainSpotlightKey,
-                                  onPressed: (_gameState != GameState.playerInput || _isAdActive)
-                                      ? null
-                                      : () => _onWatchAgainPressed(theme),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: _freeReplaysRemainingInLevel > 0
-                                        ? const Color(0xFF38BDF8).withValues(alpha: 0.20)
-                                        : const Color(0xFFF59E0B).withValues(alpha: 0.22),
-                                    foregroundColor: theme.textPrimary,
-                                    disabledBackgroundColor:
-                                        theme.tileDefault.withValues(alpha: 0.4),
-                                    disabledForegroundColor:
-                                        theme.textPrimary.withValues(alpha: 0.3),
-                                    side: BorderSide(
-                                      color: _freeReplaysRemainingInLevel > 0
-                                          ? const Color(0xFF38BDF8).withValues(
-                                              alpha: _gameState == GameState.playerInput ? 0.72 : 0.4,
-                                            )
-                                          : const Color(0xFFF59E0B).withValues(alpha: 0.6),
-                                    ),
-                                    elevation: 0,
-                                    minimumSize: Size.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 9, vertical: 8),
-                                    shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                  icon: Icon(
-                                    _freeReplaysRemainingInLevel > 0
-                                        ? Icons.replay_rounded
-                                        : Icons.ondemand_video_rounded,
-                                    size: 15,
-                                    color: _freeReplaysRemainingInLevel > 0
-                                        ? const Color(0xFF38BDF8)
-                                        : const Color(0xFFF59E0B),
-                                  ),
-                                  label: Text(
-                                    _freeReplaysRemainingInLevel > 0
-                                        ? 'WATCH AGAIN'
-                                        : 'WATCH (+AD)',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 10.5,
-                                      letterSpacing: 0.6,
-                                      color: _freeReplaysRemainingInLevel > 0
-                                          ? const Color(0xFF38BDF8)
-                                          : const Color(0xFFF59E0B),
-                                    ),
-                                  ),
                                 ),
                                 const SizedBox(width: 8),
                                 TextButton(
@@ -4218,10 +4425,10 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
       ),
       SpotlightStep(
         targetKey: _watchAgainSpotlightKey,
-        badge: 'STEP 2 OF 3 • WATCH AGAIN',
+        badge: 'STEP 2 OF 3 • REPLAY PATTERN',
         title: 'Forgot the Pattern?',
         description:
-            'Tap WATCH AGAIN once every level to replay the sequence safely without losing your streak!',
+            'Tap REPLAY PATTERN once every level to replay the sequence safely without losing your streak!',
         icon: Icons.replay_rounded,
         accentColor: const Color(0xFF38BDF8),
         borderRadius: 14.0,
@@ -4986,124 +5193,140 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
   }
 
   Future<void> _showLeaderboardModal(BuildContext context, GameTheme theme) async {
-    HapticFeedback.selectionClick();
-    // Connect to Google Play Games only when the player taps Leaderboard
-    final bool synced = await _syncPlayGamesUserAndSettings(interactive: true);
-    final bool signedIn = synced ||
-        (PlayGamesService.hasConnectedInSession && await PlayGamesService.isSignedIn());
-    if (!mounted) return;
+    if (_isOpeningLeaderboard) return;
+    setState(() => _isOpeningLeaderboard = true);
+    bool shouldRetry = false;
+    try {
+      HapticFeedback.selectionClick();
+      // Connect to Google Play Games only when the player taps Leaderboard
+      final bool synced = await _syncPlayGamesUserAndSettings(interactive: true);
+      final bool signedIn = synced ||
+          (PlayGamesService.hasConnectedInSession &&
+              await PlayGamesService.isSignedIn());
+      if (!mounted) return;
 
-    if (signedIn && !synced && _highScore > 0) {
-      await PlayGamesService.submitScore(_highScore);
-    }
+      if (signedIn && !synced && _highScore > 0) {
+        await PlayGamesService.submitScore(_highScore);
+      }
 
-    final LeaderboardOpenResult result = signedIn
-        ? await PlayGamesService.showLeaderboard(skipSignIn: true)
-        : LeaderboardOpenResult(
-            opened: false,
-            error: PlayGamesService.lastAuthError ??
-                'Could not sign in to Google Play Games. Check your internet connection and try again.',
-          );
-    if (!result.opened && mounted) {
-      showDialog(
-        context: this.context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: theme.panelBg.withValues(alpha: 0.95),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: BorderSide(color: theme.accentColor.withValues(alpha: 0.5)),
-          ),
-          title: Text(
-            'PLAY GAMES UNAVAILABLE',
-            style: GoogleFonts.exo2(
-              color: theme.textPrimary,
-              fontSize: 15,
-              fontWeight: FontWeight.bold,
+      final LeaderboardOpenResult result = signedIn
+          ? await PlayGamesService.showLeaderboard(skipSignIn: true)
+          : LeaderboardOpenResult(
+              opened: false,
+              error: PlayGamesService.lastAuthError ??
+                  'Could not sign in to Google Play Games. Check your internet connection and try again.',
+            );
+      if (!result.opened && mounted) {
+        final bool? dialogRetry = await showDialog<bool>(
+          context: this.context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: theme.panelBg.withValues(alpha: 0.95),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(color: theme.accentColor.withValues(alpha: 0.5)),
             ),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Could not open Google Play Games Leaderboard.',
-                style: TextStyle(
-                  color: theme.textPrimary.withValues(alpha: 0.8),
-                  fontSize: 13,
-                ),
+            title: Text(
+              'PLAY GAMES UNAVAILABLE',
+              style: GoogleFonts.exo2(
+                color: theme.textPrimary,
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
               ),
-              if (result.error != null && result.error!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.35),
-                    borderRadius: BorderRadius.circular(10),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Could not open Google Play Games Leaderboard.',
+                  style: TextStyle(
+                    color: theme.textPrimary.withValues(alpha: 0.8),
+                    fontSize: 13,
                   ),
-                  child: SelectableText(
-                    result.error!,
-                    style: const TextStyle(
-                      color: Colors.amberAccent,
-                      fontSize: 11,
-                      fontFamily: 'monospace',
+                ),
+                if (result.error != null && result.error!.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: SelectableText(
+                      result.error!,
+                      style: const TextStyle(
+                        color: Colors.amberAccent,
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(ctx).pop(false);
+                  if (mounted) {
+                    LeaderboardModal.show(
+                      this.context,
+                      theme: theme,
+                      leaderboard: _leaderboard,
+                      activePlayerName: _playerName,
+                      onEditGamerTag: () {
+                        _showEditPlayerNameModal(this.context, theme);
+                      },
+                    );
+                  }
+                },
+                child: Text(
+                  'Offline Scores',
+                  style: TextStyle(color: theme.textPrimary.withValues(alpha: 0.7)),
+                ),
+              ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text('Retry', style: TextStyle(color: theme.accentColor)),
+              ),
             ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                if (mounted) {
-                  LeaderboardModal.show(
-                    this.context,
-                    theme: theme,
-                    leaderboard: _leaderboard,
-                    activePlayerName: _playerName,
-                    onEditGamerTag: () {
-                      _showEditPlayerNameModal(this.context, theme);
-                    },
-                  );
-                }
-              },
-              child: Text(
-                'Offline Scores',
-                style: TextStyle(color: theme.textPrimary.withValues(alpha: 0.7)),
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _showLeaderboardModal(this.context, theme);
-              },
-              child: Text('Retry', style: TextStyle(color: theme.accentColor)),
-            ),
-          ],
-        ),
-      );
+        );
+        shouldRetry = (dialogRetry == true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isOpeningLeaderboard = false);
+      } else {
+        _isOpeningLeaderboard = false;
+      }
+    }
+    if (shouldRetry && mounted) {
+      await _showLeaderboardModal(this.context, theme);
     }
   }
 
   Widget _buildLeaderboardIconButton(GameTheme theme) {
     return Tooltip(
       message: 'Hall of Fame Leaderboard',
-      child: GestureDetector(
-        onTap: () {
-          if (_gameState == GameState.successTransition ||
-              _gameState == GameState.errorTransition) {
-            return;
-          }
-          HapticFeedback.selectionClick();
-          // Pause game safely if viewing leaderboard during active gameplay
-          if ((_gameState == GameState.playerInput || _gameState == GameState.playback) &&
-              !_isSpotlightOnboardingActive) {
-            _pauseActiveGameplay();
-          }
-          _showLeaderboardModal(context, theme);
-        },
+      child: Opacity(
+        opacity: _isOpeningLeaderboard ? 0.55 : 1.0,
+        child: GestureDetector(
+          onTap: () {
+            if (_isOpeningLeaderboard ||
+                _gameState == GameState.successTransition ||
+                _gameState == GameState.errorTransition) {
+              return;
+            }
+            HapticFeedback.selectionClick();
+            // Pause game safely if viewing leaderboard during active gameplay
+            if ((_gameState == GameState.playerInput || _gameState == GameState.playback) &&
+                !_isSpotlightOnboardingActive) {
+              _pauseActiveGameplay();
+            }
+            _showLeaderboardModal(context, theme);
+          },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 250),
           padding: const EdgeInsets.all(8),
@@ -5133,6 +5356,7 @@ class _FocusSparkScreenState extends State<FocusSparkScreen>
               ),
             ],
           ),
+        ),
         ),
       ),
     );

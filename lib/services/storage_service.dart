@@ -17,6 +17,9 @@ class StorageService {
   static const String keyCurrentLevel = 'brain_reboot_current_level';
   static const String keyCurrentStreak = 'brain_reboot_current_streak';
   static const String keyCurrentSequence = 'brain_reboot_current_sequence';
+  static const String keyCurrentFreeHints = 'brain_reboot_current_free_hints';
+  static const String keyCurrentFreeReplays =
+      'brain_reboot_current_free_replays';
   static const String keyLastUserId = 'brain_reboot_last_play_games_user_id';
   static const String keyInterstitialFreeUntilMs =
       'brain_reboot_interstitial_free_until_ms';
@@ -203,6 +206,8 @@ class StorageService {
     final int guestLevel = _prefs.getInt(keyCurrentLevel) ?? 1;
     final int guestStreak = _prefs.getInt(keyCurrentStreak) ?? 0;
     final String guestSeq = _prefs.getString(keyCurrentSequence) ?? '';
+    final int? guestFreeHints = _prefs.getInt(keyCurrentFreeHints);
+    final int? guestFreeReplays = _prefs.getInt(keyCurrentFreeReplays);
     final bool guestSeenTut = _prefs.getBool(keySeenTutorial) ?? false;
     final bool guestSeenHintTip = _prefs.getBool(keySeenHintTip) ?? false;
     final bool guestSeenSpotlight =
@@ -226,6 +231,18 @@ class StorageService {
       writes.add(_prefs.setInt(_userKey(keyCurrentLevel), safeLevel));
       writes.add(_prefs.setInt(_userKey(keyCurrentStreak), guestStreak));
       writes.add(_prefs.setString(_userKey(keyCurrentSequence), guestSeq));
+      if (guestFreeHints != null) {
+        writes.add(_prefs.setInt(
+          _userKey(keyCurrentFreeHints),
+          guestFreeHints.clamp(0, 1),
+        ));
+      }
+      if (guestFreeReplays != null) {
+        writes.add(_prefs.setInt(
+          _userKey(keyCurrentFreeReplays),
+          guestFreeReplays.clamp(0, 1),
+        ));
+      }
     }
 
     final bool acctSeenTut = _prefs.getBool(_userKey(keySeenTutorial)) ?? false;
@@ -256,6 +273,8 @@ class StorageService {
       keyCurrentLevel,
       keyCurrentStreak,
       keyCurrentSequence,
+      keyCurrentFreeHints,
+      keyCurrentFreeReplays,
       keySeenTutorial,
       keySeenHintTip,
       keySeenSpotlightOnboarding,
@@ -290,24 +309,49 @@ class StorageService {
     return _prefs.getString(_userKey(keyCurrentSequence)) ?? '';
   }
 
+  int getCurrentFreeHintsRemaining() {
+    return (_prefs.getInt(_userKey(keyCurrentFreeHints)) ?? 1).clamp(0, 1);
+  }
+
+  int getCurrentFreeReplaysRemaining() {
+    return (_prefs.getInt(_userKey(keyCurrentFreeReplays)) ?? 1).clamp(0, 1);
+  }
+
   Future<void> saveActiveGame({
     required int level,
     required int streak,
     required List<int> sequence,
+    int? freeHintsRemaining,
+    int? freeReplaysRemaining,
   }) async {
     final safeLevel = level < 1 ? 1 : level;
-    await Future.wait([
+    final List<Future<dynamic>> writes = [
       _prefs.setBool(_userKey(keyHasActiveGame), true),
       _prefs.setInt(_userKey(keyCurrentLevel), safeLevel),
       _prefs.setInt(_userKey(keyCurrentStreak), streak),
       _prefs.setString(_userKey(keyCurrentSequence), sequence.join(',')),
-    ]);
+    ];
+    if (freeHintsRemaining != null) {
+      writes.add(_prefs.setInt(
+        _userKey(keyCurrentFreeHints),
+        freeHintsRemaining.clamp(0, 1),
+      ));
+    }
+    if (freeReplaysRemaining != null) {
+      writes.add(_prefs.setInt(
+        _userKey(keyCurrentFreeReplays),
+        freeReplaysRemaining.clamp(0, 1),
+      ));
+    }
+    await Future.wait(writes);
   }
 
   Future<void> clearActiveGame() async {
     await Future.wait([
       _prefs.setBool(_userKey(keyHasActiveGame), false),
       _prefs.remove(_userKey(keyCurrentSequence)),
+      _prefs.remove(_userKey(keyCurrentFreeHints)),
+      _prefs.remove(_userKey(keyCurrentFreeReplays)),
     ]);
   }
 }

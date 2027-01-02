@@ -24,9 +24,24 @@ class PlayGamesService {
   static const MethodChannel _initChannel =
       MethodChannel('com.focusspark.focus_spark/play_games');
   static Completer<bool>? _authCompleter;
+  static Future<LeaderboardOpenResult>? _activeLeaderboardFuture;
   static String? _lastAuthError;
   static bool _isInitializedInSession = false;
   static bool _hasConnectedInSession = false;
+
+  @visibleForTesting
+  static Future<LeaderboardOpenResult> Function({bool skipSignIn})?
+      debugShowLeaderboardOverride;
+
+  @visibleForTesting
+  static void resetForTest() {
+    _authCompleter = null;
+    _activeLeaderboardFuture = null;
+    _lastAuthError = null;
+    _isInitializedInSession = false;
+    _hasConnectedInSession = false;
+    debugShowLeaderboardOverride = null;
+  }
 
   static bool get hasConnectedInSession => _hasConnectedInSession;
   static String? get lastAuthError => _lastAuthError;
@@ -51,6 +66,10 @@ class PlayGamesService {
     bool allowPrompt = true,
   }) async {
     try {
+      if (debugShowLeaderboardOverride != null) {
+        _hasConnectedInSession = true;
+        return null;
+      }
       if (!allowPrompt && !_isInitializedInSession) {
         return null;
       }
@@ -87,6 +106,9 @@ class PlayGamesService {
 
   /// Check whether the player is genuinely signed in to Google Play Games natively.
   static Future<bool> isSignedIn() async {
+    if (debugShowLeaderboardOverride != null) {
+      return true;
+    }
     try {
       return await GamesServices.isSignedIn
           .timeout(const Duration(seconds: 4), onTimeout: () => false);
@@ -163,7 +185,7 @@ class PlayGamesService {
 
   /// Submits the player's best level score to the Play Games leaderboard silently.
   static Future<void> submitScore(int level) async {
-    if (level <= 0) return;
+    if (level <= 0 || debugShowLeaderboardOverride != null) return;
     try {
       final signedIn = await isSignedIn();
       if (!signedIn) return;
@@ -183,6 +205,23 @@ class PlayGamesService {
   /// Opens the official native Google Play Games leaderboard sheet.
   /// Returns [LeaderboardOpenResult] with opened status and exact error if failed.
   static Future<LeaderboardOpenResult> showLeaderboard({bool skipSignIn = false}) async {
+    if (_activeLeaderboardFuture != null) {
+      return _activeLeaderboardFuture!;
+    }
+    final Future<LeaderboardOpenResult> pending =
+        _performShowLeaderboard(skipSignIn: skipSignIn).whenComplete(() {
+      _activeLeaderboardFuture = null;
+    });
+    _activeLeaderboardFuture = pending;
+    return pending;
+  }
+
+  static Future<LeaderboardOpenResult> _performShowLeaderboard({
+    bool skipSignIn = false,
+  }) async {
+    if (debugShowLeaderboardOverride != null) {
+      return debugShowLeaderboardOverride!(skipSignIn: skipSignIn);
+    }
     try {
       await ensureInitialized();
       var signedIn = _hasConnectedInSession || await isSignedIn();
